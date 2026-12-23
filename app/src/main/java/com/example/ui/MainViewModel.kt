@@ -1,0 +1,1241 @@
+package com.example.ui
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
+import com.example.data.model.AccountInfo
+import com.example.data.model.Category
+import com.example.data.model.ContentType
+import com.example.data.model.EpgProgram
+import com.example.data.model.EpisodeItem
+import com.example.data.model.HeroBannerItem
+import com.example.data.model.LibraryItem
+import com.example.data.model.LiveChannel
+import com.example.data.model.LiveStreamFormat
+import com.example.data.model.MovieDetails
+import com.example.data.model.MovieItem
+import com.example.data.model.PlayableMedia
+import com.example.data.model.SeriesDetails
+import com.example.data.model.SeriesItem
+import com.example.data.model.TopNavTab
+import com.example.data.model.XtreamCredentials
+import com.example.data.local.AppPreferences
+import com.example.data.repository.CatalogSnapshot
+import com.example.data.repository.XtreamRepository
+import com.example.data.update.AppUpdateInfo
+import com.example.data.update.AppUpdateManager
+import com.example.data.update.UpdateCheckState
+import com.example.ui.screens.SerialChannelCatalog
+import com.example.ui.screens.SerialChannelGroup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+sealed interface AuthUiState {
+    data object Checking : AuthUiState
+    data class Guest(val errorMessage: String? = null) : AuthUiState
+    data object Connecting : AuthUiState
+    data class Authenticated(val account: AccountInfo) : AuthUiState
+}
+
+sealed interface CatalogUiState {
+    data object Idle : CatalogUiState
+    data object Loading : CatalogUiState
+    data class Ready(val snapshot: CatalogSnapshot) : CatalogUiState
+    data class Error(val message: String) : CatalogUiState
+}
+
+sealed interface DetailUiState<out T> {
+    data object Idle : DetailUiState<Nothing>
+    data object Loading : DetailUiState<Nothing>
+    data class Loaded<T>(val data: T) : DetailUiState<T>
+    data class Error(val message: String) : DetailUiState<Nothing>
+}
+
+data class TvAppUiState(
+    val authState: AuthUiState = AuthUiState.Checking,
+    val catalogState: CatalogUiState = CatalogUiState.Idle,
+    val selectedTab: TopNavTab = TopNavTab.FOR_YOU,
+    val selectedLiveCategoryId: String? = null,
+    val selectedMovieCategoryId: String? = null,
+    val selectedSeriesCategoryId: String? = null,
+    val selectedSerialChannelId: String? = null,
+    val searchQuery: String = "",
+    val searchFilter: ContentType? = null,
+    val heroItems: List<HeroBannerItem> = emptyList(),
+    val serialChannelGroups: List<SerialChannelGroup> = emptyList(),
+    val tmkocSeries: List<SeriesItem> = emptyList(),
+    val sabLiveChannels: List<LiveChannel> = emptyList(),
+    val selectedMovie: MovieItem? = null,
+    val movieDetailsState: DetailUiState<MovieDetails> = DetailUiState.Idle,
+    val selectedSeries: SeriesItem? = null,
+    val seriesDetailsState: DetailUiState<SeriesDetails> = DetailUiState.Idle,
+    val selectedCatchUpChannel: LiveChannel? = null,
+    val epgState: DetailUiState<List<EpgProgram>> = DetailUiState.Idle,
+    val activePlayback: PlayableMedia? = null,
+    val activeChannelQueue: List<LiveChannel> = emptyList(),
+    val activeEpisodeQueue: List<EpisodeItem> = emptyList(),
+    val activeSeriesName: String = "",
+    val activeSeriesId: String = "",
+    val activeProviderLabel: String = "Xtream Codes",
+    val isStarshareConfigured: Boolean = false,
+    val isSyncingInBackground: Boolean = false,
+    val showConnectOverlay: Boolean = false,
+    val statusBannerMessage: String? = null,
+    val updateState: UpdateCheckState = UpdateCheckState.Idle,
+    val showUpdateDialog: Boolean = false,
+    val installPermissionHint: Boolean = false,
+    val updateFeedUrl: String = ""
+)
+
+class MainViewModel(
+    private val repository: XtreamRepository,
+    private val appUpdateManager: AppUpdateManager? = null,
+    private val appPreferences: AppPreferences? = null
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(TvAppUiState())
+    val uiState: StateFlow<TvAppUiState> = _uiState.asStateFlow()
+
+    val favorites: StateFlow<List<LibraryItem>> = repository.favorites.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val favoriteKeys: StateFlow<Set<String>> = repository.favoriteKeys.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptySet()
+    )
+
+    val continueWatching: StateFlow<List<LibraryItem>> = repository.continueWatching.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val recentHistory: StateFlow<List<LibraryItem>> = repository.recentHistory.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val liveStreamFormat: StateFlow<LiveStreamFormat> = repository.liveStreamFormat.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = LiveStreamFormat.HLS
+    )
+
+    val autoPlayNextEpisode: StateFlow<Boolean> = repository.autoPlayNextEpisode.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = true
+    )
+
+    private var activeCredentials: XtreamCredentials? = null
+    private var catalogJob: Job? = null
+    private var updateLoopJob: Job? = null
+    private var lastAutoUpdateCheckMs: Long = 0L
+    private var isAppInForeground: Boolean = true
+
+    init {
+        restoreSession()
+        initAutoUpdateCheck()
+    }
+
+    private fun initAutoUpdateCheck() {
+        val manager = appUpdateManager ?: return
+        viewModelScope.launch {
+            // Let Frame 1 & catalog load get 100% CPU/Wi-Fi on Fire TV Stick Lite
+            delay(4000L)
+            if (!isAppInForeground) return@launch
+            val savedUrl = appPreferences?.updateFeedUrl?.first().orEmpty()
+            val effectiveUrl = savedUrl.ifBlank { manager.defaultFeedUrlFromSecrets() }
+            _uiState.update { it.copy(updateFeedUrl = effectiveUrl) }
+            if (effectiveUrl.isNotBlank()) {
+                checkForAppUpdates(manual = false)
+            } else {
+                _uiState.update { it.copy(updateState = UpdateCheckState.NotConfigured) }
+            }
+            if (isAppInForeground) {
+                startPeriodicUpdateChecks()
+            }
+        }
+    }
+
+    private fun startPeriodicUpdateChecks() {
+        updateLoopJob?.cancel()
+        updateLoopJob = viewModelScope.launch {
+            while (isActive) {
+                delay(AUTO_UPDATE_POLL_INTERVAL_MS)
+                checkForAppUpdatesIfDue()
+            }
+        }
+    }
+
+    fun onAppStarted() {
+        isAppInForeground = true
+        checkForAppUpdatesIfDue()
+        if (updateLoopJob?.isActive != true) {
+            startPeriodicUpdateChecks()
+        }
+    }
+
+    fun onAppStopped() {
+        isAppInForeground = false
+        updateLoopJob?.cancel()
+        updateLoopJob = null
+    }
+
+    fun checkForAppUpdatesOnResume() {
+        onAppStarted()
+    }
+
+    private fun checkForAppUpdatesIfDue() {
+        val currentState = _uiState.value.updateState
+        if (currentState is UpdateCheckState.Checking ||
+            currentState is UpdateCheckState.Downloading ||
+            currentState is UpdateCheckState.ReadyToInstall
+        ) return
+        val now = System.currentTimeMillis()
+        if (now - lastAutoUpdateCheckMs < AUTO_UPDATE_RESUME_INTERVAL_MS) return
+        if (_uiState.value.updateFeedUrl.isNotBlank()) {
+            checkForAppUpdates(manual = false)
+        } else {
+            val manager = appUpdateManager ?: return
+            viewModelScope.launch {
+                val savedUrl = appPreferences?.updateFeedUrl?.first().orEmpty()
+                val effectiveUrl = savedUrl.ifBlank { manager.defaultFeedUrlFromSecrets() }
+                if (effectiveUrl.isNotBlank()) {
+                    _uiState.update { it.copy(updateFeedUrl = effectiveUrl) }
+                    checkForAppUpdates(manual = false)
+                }
+            }
+        }
+    }
+
+    fun postPendingUpdateNotification() {
+        val available = _uiState.value.updateState as? UpdateCheckState.Available ?: return
+        appUpdateManager?.postUpdateNotification(available.info)
+    }
+
+    override fun onCleared() {
+        updateLoopJob?.cancel()
+        super.onCleared()
+    }
+
+    fun saveUpdateFeedUrlAndCheck(url: String) {
+        val manager = appUpdateManager ?: return
+        val clean = url.trim()
+        viewModelScope.launch {
+            if (clean.isNotEmpty() && !manager.isValidHttpsUrl(clean)) {
+                _uiState.update {
+                    it.copy(
+                        updateState = UpdateCheckState.Error("Please enter a valid HTTPS URL (e.g., https://example.com/version.json).")
+                    )
+                }
+                return@launch
+            }
+            appPreferences?.setUpdateFeedUrl(clean)
+            _uiState.update { it.copy(updateFeedUrl = clean) }
+            if (clean.isBlank()) {
+                val fallback = manager.defaultFeedUrlFromSecrets()
+                _uiState.update {
+                    it.copy(
+                        updateFeedUrl = fallback,
+                        updateState = if (fallback.isBlank()) UpdateCheckState.NotConfigured else UpdateCheckState.Idle,
+                        statusBannerMessage = "Update URL cleared."
+                    )
+                }
+                if (fallback.isNotBlank()) checkForAppUpdates(manual = true)
+            } else {
+                checkForAppUpdates(manual = true)
+            }
+        }
+    }
+
+    fun checkForAppUpdates(manual: Boolean = true) {
+        val manager = appUpdateManager ?: return
+        viewModelScope.launch {
+            val url = _uiState.value.updateFeedUrl.ifBlank {
+                appPreferences?.updateFeedUrl?.first().orEmpty()
+                    .ifBlank { manager.defaultFeedUrlFromSecrets() }
+            }
+            if (url.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        updateState = UpdateCheckState.NotConfigured,
+                        statusBannerMessage = if (manual) "Add an HTTPS update JSON URL in App Updates first." else null
+                    )
+                }
+                return@launch
+            }
+            lastAutoUpdateCheckMs = System.currentTimeMillis()
+            _uiState.update { it.copy(updateState = UpdateCheckState.Checking, installPermissionHint = false) }
+            val result = manager.checkForUpdate(url)
+            val dismissedCode = appPreferences?.dismissedUpdateVersionCode?.first() ?: 0
+            val shouldOpenDialog = result is UpdateCheckState.Available &&
+                (manual || result.info.isMandatory || result.info.versionCode > dismissedCode)
+
+            _uiState.update {
+                it.copy(
+                    updateState = result,
+                    showUpdateDialog = shouldOpenDialog || it.showUpdateDialog
+                )
+            }
+            if (result is UpdateCheckState.Available) {
+                manager.postUpdateNotification(result.info)
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = true, installPermissionHint = false) }
+    }
+
+    fun dismissUpdateDialog() {
+        val info = when (val s = _uiState.value.updateState) {
+            is UpdateCheckState.Available -> s.info
+            is UpdateCheckState.Error -> s.info
+            is UpdateCheckState.ReadyToInstall -> s.info
+            else -> null
+        }
+        if (info?.isMandatory == true) return
+        viewModelScope.launch {
+            if (info != null) {
+                appPreferences?.setDismissedUpdateVersionCode(info.versionCode)
+            }
+            _uiState.update { it.copy(showUpdateDialog = false, installPermissionHint = false) }
+        }
+    }
+
+    fun startUpdateNow(info: AppUpdateInfo, hostContext: Context? = null) {
+        val manager = appUpdateManager ?: return
+        if (!info.isDirectApk) {
+            val opened = if (hostContext != null) {
+                manager.openExternalUpdateUrl(info.downloadUrl, hostContext)
+            } else {
+                manager.openExternalUpdateUrl(info.downloadUrl)
+            }
+            if (!opened) {
+                _uiState.update {
+                    it.copy(
+                        updateState = UpdateCheckState.Error(
+                            "No browser found to open this link on your TV. Use a direct HTTPS .apk link in your update JSON.",
+                            info
+                        )
+                    )
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateState = UpdateCheckState.Downloading(info, 0),
+                    installPermissionHint = false
+                )
+            }
+            manager.downloadAndVerifyApk(info) { percent ->
+                _uiState.update { state ->
+                    if (state.updateState is UpdateCheckState.Downloading) {
+                        state.copy(updateState = UpdateCheckState.Downloading(info, percent))
+                    } else state
+                }
+            }.onSuccess { apkFile ->
+                val ready = UpdateCheckState.ReadyToInstall(info, apkFile)
+                _uiState.update { it.copy(updateState = ready) }
+                installReadyUpdate(ready, hostContext)
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        updateState = UpdateCheckState.Error(
+                            error.message ?: "Download failed. Please check your connection and try again.",
+                            info
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun installReadyUpdate(ready: UpdateCheckState.ReadyToInstall, hostContext: Context? = null) {
+        val manager = appUpdateManager ?: return
+        if (!manager.canRequestPackageInstalls()) {
+            _uiState.update { it.copy(installPermissionHint = true) }
+            val opened = if (hostContext != null) {
+                manager.openInstallPermissionSettings(hostContext)
+            } else {
+                manager.openInstallPermissionSettings()
+            }
+            if (!opened) {
+                _uiState.update {
+                    it.copy(
+                        updateState = UpdateCheckState.Error(
+                            "Open Settings → My Fire TV → Developer Options → Install unknown apps → turn ON for Thop TV, then tap Install Update.",
+                            ready.info
+                        )
+                    )
+                }
+            }
+            return
+        }
+        _uiState.update { it.copy(installPermissionHint = false) }
+        val launched = if (hostContext != null) {
+            manager.launchApkInstaller(ready.apkFile, hostContext)
+        } else {
+            manager.launchApkInstaller(ready.apkFile)
+        }
+        if (!launched) {
+            _uiState.update {
+                it.copy(
+                    updateState = UpdateCheckState.Error(
+                        "Unable to open the installer on this device. Enable Install unknown apps for Thop TV and try again.",
+                        ready.info
+                    )
+                )
+            }
+        }
+    }
+
+    private fun starshareCredentialsFromSecrets(): XtreamCredentials? {
+        val url = BuildConfig.STARSHARE_SERVER_URL.trim()
+        val user = BuildConfig.STARSHARE_USERNAME.trim()
+        val pass = BuildConfig.STARSHARE_PASSWORD
+        if (url.isEmpty() || user.isEmpty() || pass.isEmpty()) return null
+        if (url == "MY_STARSHARE_SERVER_URL" || user == "MY_STARSHARE_USERNAME" || pass == "MY_STARSHARE_PASSWORD") {
+            return null
+        }
+        return XtreamCredentials(serverUrl = url, username = user, password = pass)
+    }
+
+    private fun restoreSession() {
+        viewModelScope.launch {
+            val starshareCreds = starshareCredentialsFromSecrets()
+            val saved = withContext(Dispatchers.IO) { repository.getSavedCredentials() }
+            _uiState.update { it.copy(isStarshareConfigured = starshareCreds != null) }
+
+            val targetCreds = saved ?: starshareCreds
+            if (targetCreds != null) {
+                val label = if (starshareCreds != null &&
+                    targetCreds.serverUrl.equals(starshareCreds.serverUrl.trimEnd('/'), ignoreCase = true)
+                ) "Starshare" else "Xtream Codes"
+
+                // Cache-first instant cold start: render cached Hindi/Marathi Home BEFORE waiting for remote auth HTTP
+                val cached = repository.loadCachedCatalog()
+                if (cached != null && (cached.liveChannels.isNotEmpty() || cached.movies.isNotEmpty() || cached.series.isNotEmpty())) {
+                    activeCredentials = targetCreds
+                    val mergedCached = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(cached)
+                    val derived = withContext(Dispatchers.Default) { buildDerivedCatalogData(mergedCached) }
+                    val firstCatchUp = mergedCached.liveChannels.firstOrNull { it.tvArchive }
+                        ?: mergedCached.liveChannels.firstOrNull()
+                    val placeholderAccount = AccountInfo(
+                        username = targetCreds.username,
+                        status = "Active",
+                        expDateFormatted = "—",
+                        activeConnections = "—",
+                        maxConnections = "—",
+                        isTrial = false,
+                        serverUrl = targetCreds.serverUrl,
+                        timezone = "",
+                        allowedFormats = emptyList()
+                    )
+                    _uiState.update {
+                        it.copy(
+                            authState = AuthUiState.Authenticated(placeholderAccount),
+                            catalogState = CatalogUiState.Ready(mergedCached),
+                            heroItems = derived.heroItems,
+                            serialChannelGroups = derived.serialChannelGroups,
+                            tmkocSeries = derived.tmkocSeries,
+                            sabLiveChannels = derived.sabLiveChannels,
+                            selectedCatchUpChannel = it.selectedCatchUpChannel ?: firstCatchUp,
+                            activeProviderLabel = label,
+                            showConnectOverlay = false,
+                            isSyncingInBackground = true
+                        )
+                    }
+                    // Silently verify credentials and refresh catalog in background
+                    val authResult = repository.authenticateAndSave(targetCreds)
+                    authResult.onSuccess { account ->
+                        _uiState.update {
+                            it.copy(authState = AuthUiState.Authenticated(account), activeProviderLabel = label)
+                        }
+                        refreshCatalog()
+                    }.onFailure {
+                        _uiState.update { it.copy(isSyncingInBackground = false) }
+                    }
+                    return@launch
+                }
+
+                connect(
+                    targetCreds.serverUrl,
+                    targetCreds.username,
+                    targetCreds.password,
+                    openFromOverlay = false,
+                    providerLabel = label
+                )
+                return@launch
+            }
+
+            // Open straight into the app without forcing a login screen.
+            _uiState.update { it.copy(authState = AuthUiState.Guest(), showConnectOverlay = false) }
+        }
+    }
+
+    fun connectStarshare() {
+        val creds = starshareCredentialsFromSecrets()
+        if (creds != null) {
+            connect(creds.serverUrl, creds.username, creds.password, openFromOverlay = false, providerLabel = "Starshare")
+        } else {
+            _uiState.update {
+                it.copy(
+                    activeProviderLabel = "Starshare",
+                    showConnectOverlay = true
+                )
+            }
+        }
+    }
+
+    fun openConnectOverlay() {
+        _uiState.update { it.copy(showConnectOverlay = true) }
+    }
+
+    fun closeConnectOverlay() {
+        _uiState.update {
+            val cleanedAuth = if (it.authState is AuthUiState.Guest) {
+                AuthUiState.Guest(errorMessage = null)
+            } else it.authState
+            it.copy(authState = cleanedAuth, showConnectOverlay = false)
+        }
+    }
+
+    fun connect(
+        serverUrl: String,
+        username: String,
+        password: String,
+        openFromOverlay: Boolean = true,
+        providerLabel: String = "Xtream Codes"
+    ) {
+        if (serverUrl.isBlank() || username.isBlank() || password.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    authState = AuthUiState.Guest("Server URL, username, and password are required."),
+                    showConnectOverlay = openFromOverlay
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(authState = AuthUiState.Connecting, statusBannerMessage = null) }
+            val result = repository.authenticateAndSave(
+                XtreamCredentials(serverUrl = serverUrl, username = username, password = password)
+            )
+            result.onSuccess { account ->
+                activeCredentials = XtreamCredentials(
+                    serverUrl = account.serverUrl,
+                    username = account.username,
+                    password = password
+                )
+                _uiState.update {
+                    it.copy(
+                        authState = AuthUiState.Authenticated(account),
+                        activeProviderLabel = providerLabel,
+                        showConnectOverlay = false,
+                        selectedTab = TopNavTab.FOR_YOU
+                    )
+                }
+                refreshCatalog()
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        authState = AuthUiState.Guest(
+                            error.message ?: "Unable to connect. Verify your server URL and credentials."
+                        ),
+                        showConnectOverlay = openFromOverlay
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshCatalog(force: Boolean = false) {
+        val creds = activeCredentials ?: return
+        if (!force && catalogJob?.isActive == true) return
+        catalogJob?.cancel()
+        catalogJob = viewModelScope.launch {
+            // Instant stale-while-revalidate: show cached Hindi/Marathi catalog in milliseconds if available
+            val existingSnapshot = (_uiState.value.catalogState as? CatalogUiState.Ready)?.snapshot
+            val seedSnapshot = if (existingSnapshot != null) {
+                existingSnapshot
+            } else {
+                val cached = repository.loadCachedCatalog()
+                if (cached != null && (cached.liveChannels.isNotEmpty() || cached.movies.isNotEmpty() || cached.series.isNotEmpty())) {
+                    val mergedCached = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(cached)
+                    val derived = withContext(Dispatchers.Default) { buildDerivedCatalogData(mergedCached) }
+                    val firstCatchUp = mergedCached.liveChannels.firstOrNull { it.tvArchive }
+                        ?: mergedCached.liveChannels.firstOrNull()
+                    _uiState.update {
+                        it.copy(
+                            catalogState = CatalogUiState.Ready(mergedCached),
+                            heroItems = derived.heroItems,
+                            serialChannelGroups = derived.serialChannelGroups,
+                            tmkocSeries = derived.tmkocSeries,
+                            sabLiveChannels = derived.sabLiveChannels,
+                            selectedCatchUpChannel = it.selectedCatchUpChannel ?: firstCatchUp,
+                            isSyncingInBackground = true
+                        )
+                    }
+                    mergedCached
+                } else {
+                    _uiState.update { it.copy(catalogState = CatalogUiState.Loading, isSyncingInBackground = false) }
+                    null
+                }
+            }
+            if (existingSnapshot != null) {
+                _uiState.update { it.copy(isSyncingInBackground = true) }
+            }
+
+            try {
+                val result = withTimeoutOrNull(55_000L) {
+                    repository.loadFullCatalog(
+                        credentials = creds,
+                        existingCatalog = seedSnapshot,
+                        onPartialUpdate = { partial ->
+                            // Runs on repository's IO thread — zero Main thread regex/sorting!
+                            val mergedPartial = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(partial)
+                            val derived = buildDerivedCatalogData(mergedPartial)
+                            val partialCatchUp = mergedPartial.liveChannels.firstOrNull { it.tvArchive }
+                                ?: mergedPartial.liveChannels.firstOrNull()
+                            _uiState.update { state ->
+                                if (state.catalogState is CatalogUiState.Ready && !state.isSyncingInBackground) {
+                                    state
+                                } else {
+                                    state.copy(
+                                        catalogState = CatalogUiState.Ready(mergedPartial),
+                                        heroItems = derived.heroItems,
+                                        serialChannelGroups = derived.serialChannelGroups,
+                                        tmkocSeries = derived.tmkocSeries,
+                                        sabLiveChannels = derived.sabLiveChannels,
+                                        selectedCatchUpChannel = state.selectedCatchUpChannel ?: partialCatchUp,
+                                        isSyncingInBackground = true
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (result == null) {
+                    // Hard sync timeout reached — keep whatever partial/cached content already loaded!
+                    _uiState.update { state ->
+                        if (state.catalogState is CatalogUiState.Ready) {
+                            state.copy(isSyncingInBackground = false)
+                        } else {
+                            state.copy(
+                                catalogState = CatalogUiState.Error("Sync timed out. Tap Retry to try again."),
+                                isSyncingInBackground = false
+                            )
+                        }
+                    }
+                    return@launch
+                }
+
+                result
+                    .onSuccess { snapshot ->
+                        val mergedSnapshot = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(snapshot)
+                        val derived = withContext(Dispatchers.Default) { buildDerivedCatalogData(mergedSnapshot) }
+                        val firstCatchUp = mergedSnapshot.liveChannels.firstOrNull { it.tvArchive }
+                            ?: mergedSnapshot.liveChannels.firstOrNull()
+                        val allowedLangFilters = setOf(
+                            com.example.data.remote.HindiMarathiFilter.FILTER_HINDI,
+                            com.example.data.remote.HindiMarathiFilter.FILTER_MARATHI
+                        )
+                        _uiState.update {
+                            it.copy(
+                                catalogState = CatalogUiState.Ready(mergedSnapshot),
+                                heroItems = derived.heroItems,
+                                serialChannelGroups = derived.serialChannelGroups,
+                                tmkocSeries = derived.tmkocSeries,
+                                sabLiveChannels = derived.sabLiveChannels,
+                                selectedLiveCategoryId = it.selectedLiveCategoryId?.takeIf { id -> id in allowedLangFilters },
+                                selectedMovieCategoryId = it.selectedMovieCategoryId?.takeIf { id -> id in allowedLangFilters },
+                                selectedSeriesCategoryId = it.selectedSeriesCategoryId?.takeIf { id -> id in allowedLangFilters },
+                                selectedCatchUpChannel = it.selectedCatchUpChannel ?: firstCatchUp,
+                                isSyncingInBackground = false
+                            )
+                        }
+                        if (firstCatchUp != null && _uiState.value.selectedTab == TopNavTab.CATCH_UP) {
+                            loadEpgForChannel(firstCatchUp)
+                        }
+                    }
+                    .onFailure { error ->
+                        _uiState.update { state ->
+                            if (state.catalogState is CatalogUiState.Ready) {
+                                state.copy(isSyncingInBackground = false)
+                            } else {
+                                state.copy(
+                                    catalogState = CatalogUiState.Error(
+                                        error.message ?: "Unable to load catalog from provider."
+                                    ),
+                                    isSyncingInBackground = false
+                                )
+                            }
+                        }
+                    }
+            } finally {
+                _uiState.update { it.copy(isSyncingInBackground = false) }
+            }
+        }
+    }
+
+    fun selectTab(tab: TopNavTab) {
+        _uiState.update {
+            it.copy(
+                selectedTab = tab,
+                selectedMovie = null,
+                movieDetailsState = DetailUiState.Idle,
+                selectedSeries = null,
+                seriesDetailsState = DetailUiState.Idle
+            )
+        }
+        if (tab == TopNavTab.CATCH_UP) {
+            val channel = _uiState.value.selectedCatchUpChannel
+                ?: currentSnapshot()?.liveChannels?.firstOrNull { it.tvArchive }
+                ?: currentSnapshot()?.liveChannels?.firstOrNull()
+            if (channel != null) {
+                loadEpgForChannel(channel)
+            }
+        }
+    }
+
+    fun selectLiveCategory(categoryId: String?) {
+        _uiState.update { it.copy(selectedLiveCategoryId = categoryId) }
+    }
+
+    fun selectMovieCategory(categoryId: String?) {
+        _uiState.update { it.copy(selectedMovieCategoryId = categoryId) }
+    }
+
+    fun selectSeriesCategory(categoryId: String?) {
+        _uiState.update { it.copy(selectedSeriesCategoryId = categoryId, selectedSerialChannelId = null) }
+    }
+
+    fun selectSerialChannel(channelId: String?) {
+        _uiState.update { it.copy(selectedSerialChannelId = channelId) }
+    }
+
+    fun openSeriesChannel(channelId: String) {
+        _uiState.update {
+            it.copy(
+                selectedTab = TopNavTab.SHOWS,
+                selectedSeriesCategoryId = null,
+                selectedSerialChannelId = channelId,
+                selectedMovie = null,
+                movieDetailsState = DetailUiState.Idle,
+                selectedSeries = null,
+                seriesDetailsState = DetailUiState.Idle
+            )
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun updateSearchFilter(filter: ContentType?) {
+        _uiState.update { it.copy(searchFilter = filter) }
+    }
+
+    fun openHeroItem(item: HeroBannerItem) {
+        val snapshot = currentSnapshot() ?: return
+        when (item.contentType) {
+            ContentType.MOVIE -> {
+                snapshot.movies.firstOrNull { it.streamId == item.id }?.let(::openMovieDetails)
+                    ?: playMovieQuick(item.id, item.title, item.subtitle, item.imageUrl, item.containerExtension)
+            }
+            ContentType.SERIES -> {
+                snapshot.series.firstOrNull { it.seriesId == item.id }?.let(::openSeriesDetails)
+            }
+            ContentType.LIVE -> {
+                val list = snapshot.liveChannels
+                val idx = list.indexOfFirst { it.streamId == item.id }
+                if (idx >= 0) playLiveChannel(list[idx], list)
+            }
+            else -> Unit
+        }
+    }
+
+    fun playHeroDirectly(item: HeroBannerItem) {
+        val snapshot = currentSnapshot() ?: return
+        when (item.contentType) {
+            ContentType.MOVIE -> playMovieQuick(
+                item.id, item.title, item.subtitle, item.imageUrl, item.containerExtension
+            )
+            ContentType.LIVE -> {
+                val list = snapshot.liveChannels
+                val ch = list.firstOrNull { it.streamId == item.id } ?: return
+                playLiveChannel(ch, list)
+            }
+            ContentType.SERIES -> {
+                snapshot.series.firstOrNull { it.seriesId == item.id }?.let(::openSeriesDetails)
+            }
+            else -> Unit
+        }
+    }
+
+    fun openMovieDetails(movie: MovieItem) {
+        val creds = activeCredentials ?: return
+        _uiState.update {
+            it.copy(
+                selectedMovie = movie,
+                selectedSeries = null,
+                movieDetailsState = DetailUiState.Loading
+            )
+        }
+        viewModelScope.launch {
+            repository.fetchMovieDetails(creds, movie)
+                .onSuccess { details ->
+                    _uiState.update { it.copy(movieDetailsState = DetailUiState.Loaded(details)) }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(movieDetailsState = DetailUiState.Error(error.message ?: "Failed to load details."))
+                    }
+                }
+        }
+    }
+
+    fun closeMovieDetails() {
+        _uiState.update { it.copy(selectedMovie = null, movieDetailsState = DetailUiState.Idle) }
+    }
+
+    fun openSeriesDetails(series: SeriesItem) {
+        val creds = activeCredentials ?: return
+        _uiState.update {
+            it.copy(
+                selectedSeries = series,
+                selectedMovie = null,
+                seriesDetailsState = DetailUiState.Loading
+            )
+        }
+        viewModelScope.launch {
+            repository.fetchSeriesDetails(creds, series)
+                .onSuccess { details ->
+                    _uiState.update { it.copy(seriesDetailsState = DetailUiState.Loaded(details)) }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(seriesDetailsState = DetailUiState.Error(error.message ?: "Failed to load series."))
+                    }
+                }
+        }
+    }
+
+    fun closeSeriesDetails() {
+        _uiState.update { it.copy(selectedSeries = null, seriesDetailsState = DetailUiState.Idle) }
+    }
+
+    fun loadEpgForChannel(channel: LiveChannel) {
+        val creds = activeCredentials ?: return
+        _uiState.update {
+            it.copy(
+                selectedCatchUpChannel = channel,
+                epgState = DetailUiState.Loading
+            )
+        }
+        viewModelScope.launch {
+            repository.fetchShortEpg(creds, channel.streamId)
+                .onSuccess { programs ->
+                    _uiState.update { it.copy(epgState = DetailUiState.Loaded(programs)) }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(epgState = DetailUiState.Error(error.message ?: "Unable to load program guide."))
+                    }
+                }
+        }
+    }
+
+    fun playLiveChannel(channel: LiveChannel, channelQueue: List<LiveChannel>) {
+        val index = channelQueue.indexOfFirst { it.streamId == channel.streamId }.coerceAtLeast(0)
+        val isBuiltInDirect = com.example.data.local.BuiltInChannels.isBuiltIn(channel.streamId) &&
+            !channel.directSource.isNullOrBlank()
+        val creds = activeCredentials
+        if (!isBuiltInDirect && creds == null) return
+        viewModelScope.launch {
+            val playable = if (isBuiltInDirect) {
+                repository.buildDirectLivePlayable(channel, index)
+            } else {
+                repository.buildLivePlayable(creds!!, channel, index, liveStreamFormat.value)
+            }
+            repository.recordProgress(playable, 0L, 0L)
+            _uiState.update {
+                it.copy(
+                    activePlayback = playable,
+                    activeChannelQueue = channelQueue,
+                    activeEpisodeQueue = emptyList()
+                )
+            }
+        }
+    }
+
+    fun switchLiveChannel(delta: Int) {
+        val queue = _uiState.value.activeChannelQueue
+        val current = _uiState.value.activePlayback ?: return
+        if (queue.isEmpty() || !current.isLive) return
+        val nextIndex = (current.channelIndex + delta).mod(queue.size)
+        playLiveChannel(queue[nextIndex], queue)
+    }
+
+    fun playMovieQuick(
+        streamId: String,
+        title: String,
+        subtitle: String,
+        artworkUrl: String?,
+        containerExtension: String
+    ) {
+        val creds = activeCredentials ?: return
+        viewModelScope.launch {
+            val playable = repository.buildMoviePlayable(
+                credentials = creds,
+                streamId = streamId,
+                title = title,
+                subtitle = subtitle,
+                artworkUrl = artworkUrl,
+                containerExtension = containerExtension
+            )
+            repository.recordProgress(playable, playable.startPositionMs, 0L)
+            _uiState.update {
+                it.copy(
+                    activePlayback = playable,
+                    activeChannelQueue = emptyList(),
+                    activeEpisodeQueue = emptyList()
+                )
+            }
+        }
+    }
+
+    fun playEpisode(
+        seriesId: String,
+        seriesName: String,
+        episode: EpisodeItem,
+        seasonEpisodes: List<EpisodeItem>
+    ) {
+        val creds = activeCredentials ?: return
+        viewModelScope.launch {
+            val playable = repository.buildEpisodePlayable(creds, seriesId, seriesName, episode)
+            repository.recordProgress(playable, playable.startPositionMs, 0L)
+            _uiState.update {
+                it.copy(
+                    activePlayback = playable,
+                    activeChannelQueue = emptyList(),
+                    activeEpisodeQueue = seasonEpisodes,
+                    activeSeriesId = seriesId,
+                    activeSeriesName = seriesName
+                )
+            }
+        }
+    }
+
+    fun playNextEpisodeIfAvailable(): Boolean {
+        val current = _uiState.value.activePlayback ?: return false
+        val queue = _uiState.value.activeEpisodeQueue
+        if (current.contentType != ContentType.EPISODE || queue.isEmpty()) return false
+        val currentIndex = queue.indexOfFirst { it.id == current.id }
+        val next = queue.getOrNull(currentIndex + 1) ?: return false
+        playEpisode(_uiState.value.activeSeriesId, _uiState.value.activeSeriesName, next, queue)
+        return true
+    }
+
+    fun playCatchUpProgram(channel: LiveChannel, program: EpgProgram) {
+        val creds = activeCredentials ?: return
+        val playable = repository.buildCatchUpPlayable(creds, channel, program)
+        viewModelScope.launch { repository.recordProgress(playable, 0L, 0L) }
+        _uiState.update {
+            it.copy(
+                activePlayback = playable,
+                activeChannelQueue = emptyList(),
+                activeEpisodeQueue = emptyList()
+            )
+        }
+    }
+
+    fun openLibraryItem(item: LibraryItem) {
+        if (item.contentType == ContentType.LIVE && com.example.data.local.BuiltInChannels.isBuiltIn(item.id)) {
+            val builtIn = com.example.data.local.BuiltInChannels.findById(item.id) ?: return
+            val queue = currentSnapshot()?.liveChannels ?: com.example.data.local.BuiltInChannels.liveChannels
+            playLiveChannel(builtIn, queue)
+            return
+        }
+        val snapshot = currentSnapshot() ?: return
+        when (item.contentType) {
+            ContentType.LIVE -> {
+                val list = snapshot.liveChannels
+                val ch = list.firstOrNull { it.streamId == item.id }
+                if (ch != null) playLiveChannel(ch, list)
+            }
+            ContentType.MOVIE -> {
+                val movie = snapshot.movies.firstOrNull { it.streamId == item.id }
+                if (movie != null) {
+                    openMovieDetails(movie)
+                } else {
+                    playMovieQuick(item.id, item.title, item.subtitle, item.imageUrl, item.containerExtension)
+                }
+            }
+            ContentType.SERIES -> {
+                val s = snapshot.series.firstOrNull { it.seriesId == item.id }
+                if (s != null) openSeriesDetails(s)
+            }
+            ContentType.EPISODE -> {
+                val creds = activeCredentials ?: return
+                val episode = EpisodeItem(
+                    id = item.id,
+                    episodeNum = item.episodeNumber.coerceAtLeast(1),
+                    seasonNumber = item.seasonNumber.coerceAtLeast(1),
+                    title = item.subtitle,
+                    plot = "",
+                    duration = "",
+                    coverUrl = item.imageUrl,
+                    containerExtension = item.containerExtension
+                )
+                viewModelScope.launch {
+                    val playable = repository.buildEpisodePlayable(
+                        credentials = creds,
+                        seriesId = item.parentSeriesId.orEmpty(),
+                        seriesName = item.title.substringBefore(" •"),
+                        episode = episode
+                    )
+                    _uiState.update { it.copy(activePlayback = playable) }
+                }
+            }
+            ContentType.CATCH_UP -> Unit
+        }
+    }
+
+    fun savePlaybackProgress(playable: PlayableMedia, positionMs: Long, durationMs: Long) {
+        if (playable.isLive) return
+        viewModelScope.launch {
+            repository.recordProgress(playable, positionMs, durationMs)
+        }
+    }
+
+    fun closePlayer() {
+        _uiState.update {
+            it.copy(
+                activePlayback = null,
+                activeChannelQueue = emptyList(),
+                activeEpisodeQueue = emptyList()
+            )
+        }
+    }
+
+    fun toggleFavorite(
+        id: String,
+        type: ContentType,
+        title: String,
+        subtitle: String,
+        imageUrl: String?,
+        containerExtension: String = "mp4",
+        categoryId: String = ""
+    ) {
+        val isFav = favoriteKeys.value.contains(XtreamRepository.compositeKey(type, id))
+        viewModelScope.launch {
+            repository.toggleFavorite(
+                id = id,
+                type = type,
+                title = title,
+                subtitle = subtitle,
+                imageUrl = imageUrl,
+                containerExtension = containerExtension,
+                categoryId = categoryId,
+                currentlyFavorite = isFav
+            )
+        }
+    }
+
+    fun isFavorite(type: ContentType, id: String): Boolean {
+        return favoriteKeys.value.contains(XtreamRepository.compositeKey(type, id))
+    }
+
+    fun setLiveStreamFormat(format: LiveStreamFormat) {
+        viewModelScope.launch { repository.setLiveStreamFormat(format) }
+    }
+
+    fun setAutoPlayNextEpisode(enabled: Boolean) {
+        viewModelScope.launch { repository.setAutoPlayNextEpisode(enabled) }
+    }
+
+    fun clearWatchHistory() {
+        viewModelScope.launch {
+            repository.clearWatchHistory()
+            _uiState.update { it.copy(statusBannerMessage = "Watch history cleared.") }
+        }
+    }
+
+    fun clearFavorites() {
+        viewModelScope.launch {
+            repository.clearFavorites()
+            _uiState.update { it.copy(statusBannerMessage = "Favorites cleared.") }
+        }
+    }
+
+    fun dismissStatusMessage() {
+        _uiState.update { it.copy(statusBannerMessage = null) }
+    }
+
+    fun logout() {
+        catalogJob?.cancel()
+        activeCredentials = null
+        val prev = _uiState.value
+        viewModelScope.launch {
+            repository.logout()
+            _uiState.value = TvAppUiState(
+                authState = AuthUiState.Guest(),
+                showConnectOverlay = false,
+                isStarshareConfigured = prev.isStarshareConfigured,
+                updateState = prev.updateState,
+                showUpdateDialog = prev.showUpdateDialog,
+                installPermissionHint = prev.installPermissionHint,
+                updateFeedUrl = prev.updateFeedUrl
+            )
+        }
+    }
+
+    fun currentSnapshot(): CatalogSnapshot? =
+        (_uiState.value.catalogState as? CatalogUiState.Ready)?.snapshot
+
+    fun filterByKeywords(
+        snapshot: CatalogSnapshot,
+        keywords: List<String>
+    ): Triple<List<LiveChannel>, List<MovieItem>, List<SeriesItem>> {
+        fun matches(text: String): Boolean = keywords.any { kw -> text.contains(kw, ignoreCase = true) }
+        val live = snapshot.liveChannels.filter { matches(it.categoryName) || matches(it.name) }
+        val movies = snapshot.movies.filter { matches(it.categoryName) || matches(it.name) }
+        val series = snapshot.series.filter {
+            matches(it.categoryName) || matches(it.genre) || matches(it.name)
+        }
+        return Triple(live, movies, series)
+    }
+
+    private data class DerivedCatalogData(
+        val heroItems: List<HeroBannerItem>,
+        val serialChannelGroups: List<SerialChannelGroup>,
+        val tmkocSeries: List<SeriesItem>,
+        val sabLiveChannels: List<LiveChannel>
+    )
+
+    private fun buildDerivedCatalogData(snapshot: CatalogSnapshot): DerivedCatalogData {
+        val tmkoc = snapshot.series.filter {
+            com.example.data.remote.HindiMarathiFilter.isTmkoc(it.name, it.categoryName, it.genre)
+        }
+        val sabLive = snapshot.liveChannels.filter {
+            com.example.data.remote.HindiMarathiFilter.isTmkoc(it.name, it.categoryName)
+        }
+        val groups = SerialChannelCatalog.buildChannelGroups(snapshot.series, snapshot.liveChannels)
+        return DerivedCatalogData(
+            heroItems = buildHeroItems(snapshot),
+            serialChannelGroups = groups,
+            tmkocSeries = tmkoc,
+            sabLiveChannels = sabLive
+        )
+    }
+
+    private fun buildHeroItems(snapshot: CatalogSnapshot): List<HeroBannerItem> {
+        val result = mutableListOf<HeroBannerItem>()
+        // Repository already delivers series & movies pre-sorted newest-first — skip redundant O(n log n) sort!
+        snapshot.series
+            .asSequence()
+            .filter { !it.backdropUrl.isNullOrBlank() || !it.coverUrl.isNullOrBlank() }
+            .take(3)
+            .forEach { s ->
+                val meta = listOfNotNull(
+                    s.genre.ifBlank { s.categoryName }.takeIf { it.isNotBlank() },
+                    s.releaseDate.take(4).takeIf { it.length == 4 }
+                ).joinToString(" | ")
+                result.add(
+                    HeroBannerItem(
+                        id = s.seriesId,
+                        title = s.name,
+                        subtitle = s.plot.ifBlank { "Latest serial episodes ready to stream on demand." },
+                        metadataLine = meta.ifBlank { "Latest Serial" },
+                        ratingBadge = s.rating.takeIf { it.isNotBlank() }?.let { "★ $it" } ?: "NEW SERIAL",
+                        imageUrl = s.backdropUrl ?: s.coverUrl,
+                        contentType = ContentType.SERIES,
+                        categoryId = s.categoryId
+                    )
+                )
+            }
+        snapshot.movies
+            .asSequence()
+            .filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
+            .take(2)
+            .forEach { movie ->
+                val meta = listOfNotNull(
+                    movie.categoryName.takeIf { it.isNotBlank() },
+                    movie.year
+                ).joinToString(" | ")
+                result.add(
+                    HeroBannerItem(
+                        id = movie.streamId,
+                        title = movie.name,
+                        subtitle = "Stream in full HD directly from your connected provider catalog.",
+                        metadataLine = meta.ifBlank { "Movie" },
+                        ratingBadge = movie.rating?.let { "★ $it" } ?: "HD",
+                        imageUrl = movie.backdropUrl ?: movie.posterUrl,
+                        contentType = ContentType.MOVIE,
+                        containerExtension = movie.containerExtension,
+                        categoryId = movie.categoryId
+                    )
+                )
+            }
+        if (result.size < 5) {
+            snapshot.liveChannels.take(5 - result.size).forEach { ch ->
+                result.add(
+                    HeroBannerItem(
+                        id = ch.streamId,
+                        title = ch.name,
+                        subtitle = "Watch live broadcast instantly with quick remote channel switching.",
+                        metadataLine = "Digital TV | ${ch.categoryName}",
+                        ratingBadge = "LIVE",
+                        imageUrl = ch.iconUrl,
+                        contentType = ContentType.LIVE,
+                        categoryId = ch.categoryId,
+                        isLive = true
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    class Factory(
+        private val repository: XtreamRepository,
+        private val appUpdateManager: AppUpdateManager? = null,
+        private val appPreferences: AppPreferences? = null
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return MainViewModel(repository, appUpdateManager, appPreferences) as T
+        }
+    }
+
+    private companion object {
+        const val AUTO_UPDATE_RESUME_INTERVAL_MS = 15L * 60L * 1000L
+        const val AUTO_UPDATE_POLL_INTERVAL_MS = 60L * 60L * 1000L
+    }
+}

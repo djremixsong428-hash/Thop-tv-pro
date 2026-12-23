@@ -1,0 +1,6 @@
+{
+  "name": "Thop TV",
+  "description": "Android TV OTT and IPTV player for Hindi and Marathi Live TV, Catch Up TV, Latest Serials, Movies, and Series.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
