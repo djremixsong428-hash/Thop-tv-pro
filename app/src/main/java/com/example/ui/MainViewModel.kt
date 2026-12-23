@@ -454,6 +454,8 @@ class MainViewModel(
                         timezone = "",
                         allowedFormats = emptyList()
                     )
+                    val cacheAgeMs = withContext(Dispatchers.IO) { repository.cachedCatalogAgeMs() }
+                    val cacheIsFresh = cacheAgeMs != null && cacheAgeMs < 30L * 60L * 1000L
                     _uiState.update {
                         it.copy(
                             authState = AuthUiState.Authenticated(placeholderAccount),
@@ -465,10 +467,15 @@ class MainViewModel(
                             selectedCatchUpChannel = it.selectedCatchUpChannel ?: firstCatchUp,
                             activeProviderLabel = label,
                             showConnectOverlay = false,
-                            isSyncingInBackground = true
+                            isSyncingInBackground = !cacheIsFresh
                         )
                     }
-                    // Silently verify credentials and refresh catalog in background
+                    if (cacheIsFresh) {
+                        // Cache is fresh (<30 min): avoid startup HTTP/CPU storm on Fire TV Stick Lite.
+                        // Users can always trigger an immediate manual refresh from Settings/Top bar.
+                        return@launch
+                    }
+                    // Stale cache: silently verify credentials and refresh catalog in background
                     val authResult = repository.authenticateAndSave(targetCreds)
                     authResult.onSuccess { account ->
                         _uiState.update {

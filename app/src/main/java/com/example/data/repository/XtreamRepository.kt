@@ -90,6 +90,8 @@ class XtreamRepository(
 
     fun getSavedCredentials(): XtreamCredentials? = credentialStore.getCredentials()
 
+    fun cachedCatalogAgeMs(): Long? = catalogCache.cacheAgeMs()
+
     suspend fun loadCachedCatalog(): CatalogSnapshot? = withContext(Dispatchers.IO) {
         // LocalCatalogCache enforces FILTER_VERSION and only stores already-filtered pure Hindi/Marathi items,
         // avoiding thousands of redundant regex evaluations during cold start on Fire TV Stick Lite.

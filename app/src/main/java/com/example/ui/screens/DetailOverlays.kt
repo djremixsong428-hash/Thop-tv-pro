@@ -43,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -318,6 +319,24 @@ fun SeriesDetailsOverlay(
     var focusedEpisodeIndex by remember { mutableIntStateOf(-1) }
     var pendingFocusIndex by remember { mutableIntStateOf(-1) }
     var focusArea by remember { mutableIntStateOf(0) } // 0=header, 1=seasons/sort, 2=episodes
+    val episodeFocusRequesters = remember(activeSeason?.seasonNumber, newestFirst) {
+        HashMap<Int, FocusRequester>()
+    }
+
+    // Single coordinator coroutine for programmatic episode focus — eliminates per-row LaunchedEffect churn on D-pad scroll
+    LaunchedEffect(pendingFocusIndex, activeSeason?.seasonNumber, newestFirst) {
+        val target = pendingFocusIndex
+        if (target < 0) return@LaunchedEffect
+        var requester = episodeFocusRequesters[target]
+        if (requester == null) {
+            delay(16L)
+            requester = episodeFocusRequesters[target]
+        }
+        if (requester != null) {
+            runCatching { requester.requestFocus() }
+        }
+        pendingFocusIndex = -1
+    }
 
     // Request initial focus inside the overlay immediately so Fire TV remote never stays on background screen
     LaunchedEffect(Unit) {
@@ -627,12 +646,12 @@ fun SeriesDetailsOverlay(
                         ) { epIndex, ep ->
                             val isLatest = ep.id == latestEpisodeId
                             val rowFocusRequester = remember(ep.id) { FocusRequester() }
-                            LaunchedEffect(pendingFocusIndex, epIndex) {
-                                if (pendingFocusIndex == epIndex) {
-                                    // Wait one frame if newly scrolled into composition
-                                    delay(16L)
-                                    runCatching { rowFocusRequester.requestFocus() }
-                                    pendingFocusIndex = -1
+                            DisposableEffect(ep.id, epIndex, episodeFocusRequesters) {
+                                episodeFocusRequesters[epIndex] = rowFocusRequester
+                                onDispose {
+                                    if (episodeFocusRequesters[epIndex] === rowFocusRequester) {
+                                        episodeFocusRequesters.remove(epIndex)
+                                    }
                                 }
                             }
                             TvFocusableCard(

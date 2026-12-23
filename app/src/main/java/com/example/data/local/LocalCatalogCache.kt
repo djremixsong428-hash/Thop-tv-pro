@@ -103,6 +103,12 @@ class LocalCatalogCache(context: Context) {
         }
     }
 
+    fun cacheAgeMs(): Long? {
+        if (!cacheFile.exists() || cacheFile.length() <= 0L) return null
+        val age = System.currentTimeMillis() - cacheFile.lastModified()
+        return if (age >= 0L) age else null
+    }
+
     suspend fun clear() = withContext(Dispatchers.IO) {
         runCatching { if (cacheFile.exists()) cacheFile.delete() }
     }

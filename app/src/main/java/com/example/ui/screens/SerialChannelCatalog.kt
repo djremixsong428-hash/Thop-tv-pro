@@ -44,6 +44,7 @@ import com.example.data.model.LiveChannel
 import com.example.data.model.SeriesItem
 import com.example.data.remote.HindiMarathiFilter
 import com.example.ui.components.TvFocusableCard
+import java.util.Locale
 
 @Immutable
 data class SerialChannelBrand(
@@ -56,7 +57,8 @@ data class SerialChannelBrand(
     val accent: Color,
     private val matcher: Regex?,
     private val logoMatcher: Regex? = matcher,
-    private val logoExclude: Regex? = null
+    private val logoExclude: Regex? = null,
+    private val logoTokens: List<String> = emptyList()
 ) {
     val brush: Brush = Brush.linearGradient(listOf(bgStart, bgEnd))
 
@@ -67,24 +69,26 @@ data class SerialChannelBrand(
      * (prevents picking e.g. Colors Cineplex / Colors Marathi / Zee Cinema / Sony Max).
      */
     fun logoScore(channelName: String): Int {
-        val lm = logoMatcher ?: return -1
         val normalized = channelName.replace('_', ' ').replace('-', ' ')
+        return logoScoreNormalized(normalized, normalized.lowercase(Locale.ROOT))
+    }
+
+    internal fun logoScoreNormalized(normalized: String, lower: String): Int {
+        val lm = logoMatcher ?: return -1
+        if (logoTokens.isNotEmpty() && logoTokens.none { lower.contains(it) }) return -1
         if (!lm.containsMatchIn(normalized)) return -1
         if (logoExclude != null && logoExclude.containsMatchIn(normalized)) return -1
         var score = 10
-        if (normalized.contains("FHD", ignoreCase = true)) {
+        if (lower.contains("fhd")) {
             score += 4
-        } else if (normalized.contains("HD", ignoreCase = true)) {
+        } else if (lower.contains("hd")) {
             score += 6
         }
         // Many Xtream providers attach a generic "4K" graphic instead of the real network logo
-        if (normalized.contains("4K", ignoreCase = true) ||
-            normalized.contains("UHD", ignoreCase = true) ||
-            normalized.contains("HEVC", ignoreCase = true)
-        ) {
+        if (lower.contains("4k") || lower.contains("uhd") || lower.contains("hevc")) {
             score -= 6
         }
-        if (normalized.contains("UK", ignoreCase = true) || normalized.contains("USA", ignoreCase = true)) {
+        if (lower.contains("uk") || lower.contains("usa")) {
             score -= 2
         }
         if (normalized.length <= 24) score += 2
@@ -125,7 +129,8 @@ object SerialChannelCatalog {
             accent = Color(0xFF818CF8),
             matcher = Regex("(?<![a-z])(star\\s*pravah|pravah\\s*picture)(?![a-z])", RegexOption.IGNORE_CASE),
             logoMatcher = Regex("(?<![a-z])star\\s*pravah(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(picture|cinema|movie)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(picture|cinema|movie)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("star")
         ),
         SerialChannelBrand(
             id = "zee_marathi",
@@ -136,7 +141,8 @@ object SerialChannelCatalog {
             bgEnd = Color(0xFF0A1B24),
             accent = Color(0xFF38BDF8),
             matcher = Regex("(?<![a-z])zee\\s*marathi(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(talkies|yuva|taas|cinema|news)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(talkies|yuva|taas|cinema|news)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("zee")
         ),
         SerialChannelBrand(
             id = "colors_marathi",
@@ -147,7 +153,8 @@ object SerialChannelCatalog {
             bgEnd = Color(0xFF1F0E16),
             accent = Color(0xFFFB7185),
             matcher = Regex("(?<![a-z])colors\\s*marathi(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(cineplex|rishtey|movie|cinema)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(cineplex|rishtey|movie|cinema)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("colors")
         ),
         SerialChannelBrand(
             id = "sony_marathi",
@@ -157,7 +164,8 @@ object SerialChannelCatalog {
             bgStart = Color(0xFF162742),
             bgEnd = Color(0xFF0C1626),
             accent = Color(0xFF60A5FA),
-            matcher = Regex("(?<![a-z])sony\\s*marathi(?![a-z])", RegexOption.IGNORE_CASE)
+            matcher = Regex("(?<![a-z])sony\\s*marathi(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("sony")
         ),
         SerialChannelBrand(
             id = "sun_marathi",
@@ -167,7 +175,8 @@ object SerialChannelCatalog {
             bgStart = Color(0xFF3D2216),
             bgEnd = Color(0xFF21110B),
             accent = Color(0xFFF59E0B),
-            matcher = Regex("(?<![a-z])sun\\s*marathi(?![a-z])", RegexOption.IGNORE_CASE)
+            matcher = Regex("(?<![a-z])sun\\s*marathi(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("sun")
         ),
         SerialChannelBrand(
             id = "fakt_marathi",
@@ -178,7 +187,8 @@ object SerialChannelCatalog {
             bgEnd = Color(0xFF0B1C19),
             accent = Color(0xFF34D399),
             matcher = Regex("(?<![a-z])(fakt\\s*marathi|shemaroo\\s*marathibana)(?![a-z])", RegexOption.IGNORE_CASE),
-            logoMatcher = Regex("(?<![a-z])(fakt\\s*marathi|marathibana)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoMatcher = Regex("(?<![a-z])(fakt\\s*marathi|marathibana)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("fakt", "marathibana")
         ),
 
         // --- Hindi Networks ---
@@ -192,7 +202,8 @@ object SerialChannelCatalog {
             accent = Color(0xFFFF4D6D),
             matcher = Regex("(?<![a-z])(star\\s*plus|star\\s*utsav|starplus)(?![a-z])", RegexOption.IGNORE_CASE),
             logoMatcher = Regex("(?<![a-z])(star\\s*plus|starplus)(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(gold|bharat|pravah|sports|vijay|maa|jalsha|utsav|movie|cinema)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(gold|bharat|pravah|sports|vijay|maa|jalsha|utsav|movie|cinema)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("star")
         ),
         SerialChannelBrand(
             id = "colors_hindi",
@@ -204,7 +215,8 @@ object SerialChannelCatalog {
             accent = Color(0xFFC084FC),
             matcher = Regex("(?<![a-z])colors(\\s*(tv|hd|sd|rishtey|cineplex))?(?![a-z])", RegexOption.IGNORE_CASE),
             logoMatcher = Regex("(?<![a-z])colors(\\s*(tv|hd|sd|india|in))?(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(marathi|cineplex|rishtey|tamil|telugu|kannada|bangla|gujarati|odia|super|infinity|movie|cinema)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(marathi|cineplex|rishtey|tamil|telugu|kannada|bangla|gujarati|odia|super|infinity|movie|cinema)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("colors")
         ),
         SerialChannelBrand(
             id = "sony_sab",
@@ -216,7 +228,8 @@ object SerialChannelCatalog {
             accent = Color(0xFFFBBF24),
             matcher = Regex("(?<![a-z])(sony\\s*sab|sab\\s*(tv|hd|sd|india|sony)|ta+rak\\s*mehta|tmkoc|ooltah\\s*chashm+a+h?|ulta\\s*chashm+a+h?|gokuldham)(?![a-z])", RegexOption.IGNORE_CASE),
             logoMatcher = Regex("(?<![a-z])(sony\\s*sab|sab\\s*(tv|hd|sd|india))(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(max|pix|yay|wah|mix|marathi|sports|ten|bbc|pal)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(max|pix|yay|wah|mix|marathi|sports|ten|bbc|pal)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("sab")
         ),
         SerialChannelBrand(
             id = "zee_tv",
@@ -228,7 +241,8 @@ object SerialChannelCatalog {
             accent = Color(0xFF818CF8),
             matcher = Regex("(?<![a-z])zee\\s*(tv|hd|sd|anmol|classic|zindagi)(?![a-z])", RegexOption.IGNORE_CASE),
             logoMatcher = Regex("(?<![a-z])(zee\\s*tv|zeetv)(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(marathi|cinema|action|bollywood|classic|anmol|news|talkies|yuva|taas|tamil|telugu|kannada|bangla|punjabi|sarthak|cafe|zest)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(marathi|cinema|action|bollywood|classic|anmol|news|talkies|yuva|taas|tamil|telugu|kannada|bangla|punjabi|sarthak|cafe|zest)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("zee")
         ),
         SerialChannelBrand(
             id = "sony_tv",
@@ -240,7 +254,8 @@ object SerialChannelCatalog {
             accent = Color(0xFF38BDF8),
             matcher = Regex("(?<![a-z])sony\\s*(tv|set|pal|hd|sd|liv)(?![a-z])", RegexOption.IGNORE_CASE),
             logoMatcher = Regex("(?<![a-z])(sony\\s*(tv|set|hd|sd|ent)|set\\s*(hd|india|max\\s*no)?)(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(sab|max|pix|yay|wah|mix|marathi|sports|ten|bbc|pal|kal)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(sab|max|pix|yay|wah|mix|marathi|sports|ten|bbc|pal|kal)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("sony", "set")
         ),
         SerialChannelBrand(
             id = "star_bharat",
@@ -251,7 +266,8 @@ object SerialChannelCatalog {
             bgEnd = Color(0xFF0C1427),
             accent = Color(0xFF60A5FA),
             matcher = Regex("(?<![a-z])star\\s*bharat(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(gold|plus|pravah|sports|vijay|maa|jalsha)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(gold|plus|pravah|sports|vijay|maa|jalsha)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("star")
         ),
         SerialChannelBrand(
             id = "and_tv",
@@ -262,7 +278,8 @@ object SerialChannelCatalog {
             bgEnd = Color(0xFF1C0C12),
             accent = Color(0xFFFB7185),
             matcher = Regex("(?<![a-z])(&|and)\\s*tv(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(pictures|xplor|prive|flix)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(pictures|xplor|prive|flix)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("tv")
         ),
         SerialChannelBrand(
             id = "dangal",
@@ -273,7 +290,8 @@ object SerialChannelCatalog {
             bgEnd = Color(0xFF200E0C),
             accent = Color(0xFFF97316),
             matcher = Regex("(?<![a-z])(dangal|ishara|atrangii|nazara)(?![a-z])", RegexOption.IGNORE_CASE),
-            logoMatcher = Regex("(?<![a-z])dangal(\\s*(tv|hd|2))?(?![a-z])", RegexOption.IGNORE_CASE)
+            logoMatcher = Regex("(?<![a-z])dangal(\\s*(tv|hd|2))?(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("dangal")
         ),
         SerialChannelBrand(
             id = "shemaroo",
@@ -285,7 +303,8 @@ object SerialChannelCatalog {
             accent = Color(0xFF2DD4BF),
             matcher = Regex("(?<![a-z])shemaroo(\\s*(tv|umang))?(?![a-z])", RegexOption.IGNORE_CASE),
             logoMatcher = Regex("(?<![a-z])shemaroo(\\s*(tv|umang|hd))?(?![a-z])", RegexOption.IGNORE_CASE),
-            logoExclude = Regex("(?<![a-z])(marathibana|bollywood|bhakti|josh)(?![a-z])", RegexOption.IGNORE_CASE)
+            logoExclude = Regex("(?<![a-z])(marathibana|bollywood|bhakti|josh)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("shemaroo")
         )
     )
 
@@ -333,7 +352,42 @@ object SerialChannelCatalog {
         val orderedIds = brands.map { it.id }.filter { it in buckets } +
             listOf(otherHindiBrand.id, otherMarathiBrand.id).filter { it in buckets }
 
-        val channelsWithIcons = liveChannels.filter { !it.iconUrl.isNullOrBlank() }
+        val normalizedChannels = ArrayList<NormalizedLiveChannel>(liveChannels.size)
+        for (ch in liveChannels) {
+            val url = ch.iconUrl
+            if (url.isNullOrBlank()) continue
+            val normalized = ch.name.replace('_', ' ').replace('-', ' ')
+            val lower = normalized.lowercase(Locale.ROOT)
+            // Compute fast word-bounded quality penalty/boost once per channel instead of once per brand
+            normalizedChannels.add(
+                NormalizedLiveChannel(
+                    name = ch.name,
+                    normalized = normalized,
+                    lower = lower,
+                    iconUrl = url,
+                    fallbackQuality = -1 // lazily computed only when a brand misses strict match
+                )
+            )
+        }
+
+        // Pre-index normalized channels per brand logo in a single pass over live channels when strict scoring runs
+        val strictBuckets = HashMap<String, ArrayList<Pair<Int, String>>>()
+        val matchedBrands = orderedIds.mapNotNull { id ->
+            val brand = brandById[id] ?: return@mapNotNull null
+            if (id == otherHindiBrand.id || id == otherMarathiBrand.id) return@mapNotNull null
+            brand
+        }
+
+        if (matchedBrands.isNotEmpty() && normalizedChannels.isNotEmpty()) {
+            for (nc in normalizedChannels) {
+                for (brand in matchedBrands) {
+                    val score = brand.logoScoreNormalized(nc.normalized, nc.lower)
+                    if (score > 0) {
+                        strictBuckets.getOrPut(brand.id) { ArrayList(4) }.add(score to nc.iconUrl)
+                    }
+                }
+            }
+        }
 
         return orderedIds.mapNotNull { id ->
             val brand = brandById[id] ?: return@mapNotNull null
@@ -341,7 +395,21 @@ object SerialChannelCatalog {
             if (list.isEmpty()) return@mapNotNull null
 
             val candidates = if (brand.id != otherHindiBrand.id && brand.id != otherMarathiBrand.id) {
-                findRankedLogoCandidates(brand, channelsWithIcons)
+                val strictScored = strictBuckets[brand.id]
+                if (!strictScored.isNullOrEmpty()) {
+                    strictScored.sortByDescending { it.first }
+                    val top = ArrayList<String>(3)
+                    for (entry in strictScored) {
+                        val url = entry.second
+                        if (url !in top) {
+                            top.add(url)
+                            if (top.size == 3) break
+                        }
+                    }
+                    top
+                } else {
+                    findFallbackLogoCandidates(brand, normalizedChannels)
+                }
             } else {
                 emptyList()
             }
@@ -354,40 +422,45 @@ object SerialChannelCatalog {
         }
     }
 
-    private fun findRankedLogoCandidates(
+    private class NormalizedLiveChannel(
+        val name: String,
+        val normalized: String,
+        val lower: String,
+        val iconUrl: String,
+        var fallbackQuality: Int
+    )
+
+    private fun findFallbackLogoCandidates(
         brand: SerialChannelBrand,
-        channelsWithIcons: List<LiveChannel>
+        channelsWithIcons: List<NormalizedLiveChannel>
     ): List<String> {
-        val strictScored = ArrayList<Pair<Int, String>>()
-        for (ch in channelsWithIcons) {
-            val score = brand.logoScore(ch.name)
-            if (score > 0) {
-                val url = ch.iconUrl ?: continue
-                strictScored.add(score to url)
-            }
-        }
-        if (strictScored.isNotEmpty()) {
-            return strictScored
-                .sortedByDescending { it.first }
-                .map { it.second }
-                .distinct()
-                .take(3)
-        }
-        // Fallback: prefer real HD/SD logos and push generic 4K streams to the end
-        return channelsWithIcons
-            .asSequence()
-            .filter { brand.matches(it.name) }
-            .sortedByDescending { ch ->
-                when {
-                    Generic4kRegex.containsMatchIn(ch.name) -> -1
-                    HdQualityRegex.containsMatchIn(ch.name) -> 2
-                    else -> 1
+        val scored = ArrayList<Pair<Int, String>>()
+        for (nc in channelsWithIcons) {
+            if (!brand.matches(nc.name)) continue
+            val q = if (nc.fallbackQuality != -1) {
+                nc.fallbackQuality
+            } else {
+                val computed = when {
+                    Generic4kRegex.containsMatchIn(nc.name) -> 0
+                    HdQualityRegex.containsMatchIn(nc.name) -> 3
+                    else -> 2
                 }
+                nc.fallbackQuality = computed
+                computed
             }
-            .mapNotNull { it.iconUrl }
-            .distinct()
-            .take(3)
-            .toList()
+            scored.add(q to nc.iconUrl)
+        }
+        if (scored.isEmpty()) return emptyList()
+        scored.sortByDescending { it.first }
+        val top = ArrayList<String>(3)
+        for (entry in scored) {
+            val url = entry.second
+            if (url !in top) {
+                top.add(url)
+                if (top.size == 3) break
+            }
+        }
+        return top
     }
 
     private fun findBrandFor(item: SeriesItem): SerialChannelBrand {
@@ -502,7 +575,7 @@ fun SerialChannelBoxCard(
                     model = logoRequest,
                     contentDescription = group.brand.displayName,
                     contentScale = ContentScale.Fit,
-                    filterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Medium else FilterQuality.High,
+                    filterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Low else FilterQuality.Medium,
                     onSuccess = { logoLoaded = true },
                     onError = {
                         logoLoaded = false

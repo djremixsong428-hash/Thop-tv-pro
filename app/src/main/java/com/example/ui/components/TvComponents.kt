@@ -110,14 +110,14 @@ fun TvFocusableCard(
     content: @Composable (isFocused: Boolean) -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale = if (DevicePerformanceProfile.isLowRamDevice) {
-        if (isFocused) 1.03f else 1f
+    val scaleState = if (DevicePerformanceProfile.isLowRamDevice) {
+        null
     } else {
         animateFloatAsState(
             targetValue = if (isFocused) focusScale else 1f,
             animationSpec = FastFocusAnimSpec,
             label = "tvCardScale"
-        ).value
+        )
     }
     val shape = when (cornerRadius) {
         14.dp -> CardShape14
@@ -127,12 +127,13 @@ fun TvFocusableCard(
         else -> remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     }
 
-    // Lightweight Box instead of M3 Surface — drops tonal/shadow overhead for faster Fire TV scrolling
+    // Lightweight Box instead of M3 Surface — drops tonal/shadow overhead and defers scale reads to draw phase
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState?.value ?: if (isFocused) 1.03f else 1f
+                scaleX = s
+                scaleY = s
             }
             .onFocusChanged { isFocused = it.isFocused }
             .clip(shape)

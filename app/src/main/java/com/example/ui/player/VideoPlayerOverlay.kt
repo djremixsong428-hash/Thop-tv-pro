@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +80,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -86,8 +89,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.lifecycle.Lifecycle
@@ -171,6 +176,9 @@ fun VideoPlayerOverlay(
     val extractorsFactory = remember {
         DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
     }
+    val currentPlayable by rememberUpdatedState(playable)
+    val currentOnSaveProgress by rememberUpdatedState(onSaveProgress)
+
     val loadControl = remember {
         androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -179,29 +187,52 @@ fun VideoPlayerOverlay(
                 900,    // bufferForPlaybackMs — fast start!
                 1_800   // bufferForPlaybackAfterRebufferMs
             )
+            // Drop past segments immediately on low-RAM Fire TV Stick Lite to prevent OOM on long HLS sessions
+            .setBackBuffer(if (DevicePerformanceProfile.isLowRamDevice) 0 else 5_000, false)
             .setTargetBufferBytes(DevicePerformanceProfile.playerTargetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
+    }
+    val trackSelector = remember(context) {
+        DefaultTrackSelector(context).apply {
+            if (DevicePerformanceProfile.isLowRamDevice) {
+                setParameters(
+                    buildUponParameters()
+                        .setMaxVideoSize(1280, 720)
+                        .setMaxVideoBitrate(3_500_000)
+                        .setForceHighestSupportedBitrate(false)
+                )
+            }
+        }
     }
     val mediaSourceFactory = remember(dataSourceFactory, extractorsFactory) {
         DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
     }
     val exoPlayer = remember(context) {
-        val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context)
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
             .setEnableDecoderFallback(true)
+        val audioAttributes = AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .setUsage(C.USAGE_MEDIA)
+            .build()
         ExoPlayer.Builder(context, renderersFactory)
+            .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
             .build()
     }
 
     // Pause video decoding when app moves to background to save RAM, battery, and prevent overheating
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, exoPlayer, playable) {
+    DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                if (!playable.isLive) {
-                    onSaveProgress(playable, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                val active = currentPlayable
+                if (!active.isLive) {
+                    currentOnSaveProgress(active, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
                 }
                 exoPlayer.pause()
             }
@@ -215,7 +246,8 @@ fun VideoPlayerOverlay(
         val window = (context as? Activity)?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
-            onSaveProgress(playable, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            val active = currentPlayable
+            currentOnSaveProgress(active, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
@@ -235,8 +267,8 @@ fun VideoPlayerOverlay(
         inferMimeType(url)?.let { mediaItemBuilder.setMimeType(it) }
         val mediaSource = mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
 
-        exoPlayer.stop()
-        exoPlayer.setMediaSource(mediaSource)
+        // Reset position directly without redundant synchronous stop() flash during channel zapping
+        exoPlayer.setMediaSource(mediaSource, true)
         if (!playable.isLive && playable.startPositionMs > 0L) {
             exoPlayer.seekTo(playable.startPositionMs)
         }
@@ -470,6 +502,7 @@ fun VideoPlayerOverlay(
                 PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = false
+                    keepScreenOn = true
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     layoutParams = FrameLayout.LayoutParams(
