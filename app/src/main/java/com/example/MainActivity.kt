@@ -222,12 +222,16 @@ private fun MyAndroidTvApp(
                         account = authenticatedAccount,
                         providerLabel = uiState.activeProviderLabel,
                         isStarshareConfigured = uiState.isStarshareConfigured,
+                        hasSavedCredentials = uiState.hasSavedCredentials,
+                        autoLoginEnabled = uiState.autoLoginEnabled,
                         liveStreamFormat = liveStreamFormat,
                         autoPlayNextEpisode = autoPlayNextEpisode,
                         autoSyncIntervalHours = autoSyncIntervalHours,
                         statusMessage = uiState.statusBannerMessage,
                         onSelectLiveFormat = viewModel::setLiveStreamFormat,
                         onToggleAutoPlayNext = viewModel::setAutoPlayNextEpisode,
+                        onToggleAutoLogin = viewModel::setAutoLoginEnabled,
+                        onAutoLoginNow = viewModel::autoLoginNow,
                         onSelectAutoSyncIntervalHours = viewModel::setAutoSyncIntervalHours,
                         onRefreshCatalog = {
                             if (isAuthenticated) {
@@ -279,6 +283,7 @@ private fun MyAndroidTvApp(
                     when (uiState.selectedTab) {
                         TopNavTab.FOR_YOU -> GuestHomeScreen(
                             isStarshareConfigured = uiState.isStarshareConfigured,
+                            hasSavedCredentials = uiState.hasSavedCredentials,
                             isConnecting = authState is AuthUiState.Connecting,
                             errorMessage = (authState as? AuthUiState.Guest)?.errorMessage,
                             updateState = uiState.updateState,
@@ -287,6 +292,7 @@ private fun MyAndroidTvApp(
                             onSelectTab = viewModel::selectTab,
                             onPlayLive = viewModel::playLiveChannel,
                             onConnectStarshare = viewModel::connectStarshare,
+                            onAutoLoginNow = viewModel::autoLoginNow,
                             onOpenConnect = viewModel::openConnectOverlay,
                             onDownloadApk = { viewModel.downloadLatestApk(guestHostContext) },
                             onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
@@ -692,9 +698,18 @@ private fun MyAndroidTvApp(
                     authState = authState,
                     providerLabel = uiState.activeProviderLabel,
                     isStarshareConfigured = uiState.isStarshareConfigured,
+                    autoLoginDefault = uiState.autoLoginEnabled,
+                    initialServerUrl = uiState.savedServerUrlHint,
+                    initialUsername = uiState.savedUsernameHint,
                     onConnectStarshare = viewModel::connectStarshare,
-                    onConnect = { url, user, pass ->
-                        viewModel.connect(url, user, pass, providerLabel = uiState.activeProviderLabel)
+                    onConnect = { url, user, pass, autoLogin ->
+                        viewModel.connect(
+                            serverUrl = url,
+                            username = user,
+                            password = pass,
+                            providerLabel = uiState.activeProviderLabel,
+                            autoLoginOnStartup = autoLogin
+                        )
                     },
                     onDismiss = viewModel::closeConnectOverlay
                 )

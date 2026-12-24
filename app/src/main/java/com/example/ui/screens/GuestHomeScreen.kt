@@ -97,6 +97,7 @@ private val GuestHeroBottomBrush = Brush.verticalGradient(
 @Composable
 fun GuestHomeScreen(
     isStarshareConfigured: Boolean,
+    hasSavedCredentials: Boolean = false,
     isConnecting: Boolean = false,
     errorMessage: String? = null,
     updateState: UpdateCheckState = UpdateCheckState.NotConfigured,
@@ -105,6 +106,7 @@ fun GuestHomeScreen(
     onSelectTab: (TopNavTab) -> Unit,
     onPlayLive: (LiveChannel, List<LiveChannel>) -> Unit = { _, _ -> },
     onConnectStarshare: () -> Unit,
+    onAutoLoginNow: () -> Unit = {},
     onOpenConnect: () -> Unit,
     onDownloadApk: () -> Unit = {},
     onCheckUpdates: () -> Unit = {},
@@ -197,7 +199,7 @@ fun GuestHomeScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = stringResource(R.string.login_connecting),
+                                text = stringResource(R.string.login_auto_logging_in),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TvTextPrimary
                             )
@@ -262,16 +264,24 @@ fun GuestHomeScreen(
                             },
                             testTag = "home_download_apk_button"
                         )
-                        if (isStarshareConfigured) {
+                        if (isStarshareConfigured || hasSavedCredentials) {
                             TvActionButton(
-                                label = if (isConnecting) "Connecting…" else "Open Starshare",
+                                label = if (isConnecting) {
+                                    stringResource(R.string.login_auto_logging_in)
+                                } else {
+                                    stringResource(R.string.login_auto_login_button)
+                                },
                                 icon = Icons.Filled.PlayArrow,
                                 isPrimary = false,
-                                onClick = { if (!isConnecting) onConnectStarshare() },
+                                onClick = {
+                                    if (!isConnecting) {
+                                        if (hasSavedCredentials) onAutoLoginNow() else onConnectStarshare()
+                                    }
+                                },
                                 modifier = Modifier.focusProperties {
                                     if (topNavFocusRequester != null) up = topNavFocusRequester
                                 },
-                                testTag = "guest_starshare_button"
+                                testTag = "guest_auto_login_button"
                             )
                         }
                         TvActionButton(

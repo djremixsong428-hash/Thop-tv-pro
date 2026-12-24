@@ -95,12 +95,16 @@ fun SettingsScreen(
     account: AccountInfo?,
     providerLabel: String,
     isStarshareConfigured: Boolean,
+    hasSavedCredentials: Boolean = false,
+    autoLoginEnabled: Boolean = true,
     liveStreamFormat: LiveStreamFormat,
     autoPlayNextEpisode: Boolean,
     autoSyncIntervalHours: Int = com.example.data.local.AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS,
     statusMessage: String?,
     onSelectLiveFormat: (LiveStreamFormat) -> Unit,
     onToggleAutoPlayNext: (Boolean) -> Unit,
+    onToggleAutoLogin: (Boolean) -> Unit = {},
+    onAutoLoginNow: () -> Unit = {},
     onSelectAutoSyncIntervalHours: (Int) -> Unit = {},
     onRefreshCatalog: () -> Unit,
     onClearHistory: () -> Unit,
@@ -209,9 +213,11 @@ fun SettingsScreen(
                 } else {
                     Text(
                         text = if (isStarshareConfigured) {
-                            "No login required for built-in Live TV. Starshare is ready in Secrets if you want to load your full provider catalog."
+                            "No login required for built-in Live TV. Starshare is ready in build secrets for automatic login."
+                        } else if (hasSavedCredentials) {
+                            "Saved provider credentials found. Enable Auto-Login or tap Auto-Login Now to load your full catalog."
                         } else {
-                            "Using Thop TV without login. Built-in Live TV, Search, Favorites, and Settings work right away. Connect an optional Xtream Codes provider only if you have private channels."
+                            "Using Thop TV without login. Built-in Live TV, Search, Favorites, and Settings work right away. Enter provider details once to enable automatic login on every launch."
                         },
                         style = MaterialTheme.typography.bodyLarge,
                         color = TvTextSecondary
@@ -228,15 +234,59 @@ fun SettingsScreen(
                                 onClick = onConnectStarshare,
                                 testTag = "settings_starshare_button"
                             )
+                        } else if (hasSavedCredentials) {
+                            TvActionButton(
+                                label = stringResource(R.string.login_auto_login_button),
+                                icon = Icons.Filled.Refresh,
+                                isPrimary = true,
+                                onClick = onAutoLoginNow,
+                                testTag = "settings_auto_login_now_button"
+                            )
                         }
                         TvActionButton(
-                            label = "Optional Provider Setup",
+                            label = "Provider Login Setup",
                             icon = Icons.Filled.Refresh,
-                            isPrimary = false,
+                            isPrimary = !isStarshareConfigured && !hasSavedCredentials,
                             onClick = onConnectAccount,
                             testTag = "settings_connect_button"
                         )
                     }
+                }
+
+                // Auto-Login on Startup toggle
+                val autoLoginSubtitle = when {
+                    !autoLoginEnabled -> stringResource(R.string.settings_auto_login_status_off)
+                    account != null -> stringResource(R.string.settings_auto_login_status_active)
+                    isStarshareConfigured -> stringResource(R.string.settings_auto_login_status_secrets)
+                    hasSavedCredentials -> stringResource(R.string.settings_auto_login_status_saved)
+                    else -> stringResource(R.string.settings_auto_login_status_missing)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.login_auto_login_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TvTextPrimary
+                        )
+                        Text(
+                            text = autoLoginSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvTextMuted
+                        )
+                    }
+                    Switch(
+                        checked = autoLoginEnabled,
+                        onCheckedChange = onToggleAutoLogin,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = TvCrimson
+                        ),
+                        modifier = Modifier.testTag("settings_auto_login_switch")
+                    )
                 }
             }
         }

@@ -45,6 +45,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -87,17 +89,21 @@ fun LoginScreen(
     authState: AuthUiState,
     providerLabel: String = "Xtream Codes",
     isStarshareConfigured: Boolean = false,
+    autoLoginDefault: Boolean = true,
+    initialServerUrl: String = "",
+    initialUsername: String = "",
     onConnectStarshare: () -> Unit = {},
-    onConnect: (serverUrl: String, username: String, password: String) -> Unit,
+    onConnect: (serverUrl: String, username: String, password: String, autoLogin: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
 
-    // Empty defaults — never hardcode provider URLs or user credentials in source code.
-    var serverUrl by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
+    // Never hardcode provider URLs or passwords in source code; only prefill non-sensitive last-used hints.
+    var serverUrl by remember(initialServerUrl) { mutableStateOf(initialServerUrl) }
+    var username by remember(initialUsername) { mutableStateOf(initialUsername) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var autoLoginChecked by remember(autoLoginDefault) { mutableStateOf(autoLoginDefault) }
 
     val focusManager = LocalFocusManager.current
     val isConnecting = authState is AuthUiState.Connecting
@@ -352,12 +358,41 @@ fun LoginScreen(
                             imeAction = ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(
-                            onDone = { onConnect(serverUrl, username, password) }
+                            onDone = { onConnect(serverUrl, username, password, autoLoginChecked) }
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("login_password_input")
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = stringResource(R.string.login_auto_login_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TvTextPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.login_auto_login_subtitle),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TvTextMuted
+                            )
+                        }
+                        Switch(
+                            checked = autoLoginChecked,
+                            onCheckedChange = { autoLoginChecked = it },
+                            enabled = !isConnecting,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = TvCrimson
+                            ),
+                            modifier = Modifier.testTag("login_auto_login_switch")
+                        )
+                    }
 
                     if (!errorMessage.isNullOrBlank()) {
                         Surface(
@@ -377,7 +412,7 @@ fun LoginScreen(
 
                     var btnFocused by remember { mutableStateOf(false) }
                     Button(
-                        onClick = { onConnect(serverUrl, username, password) },
+                        onClick = { onConnect(serverUrl, username, password, autoLoginChecked) },
                         enabled = !isConnecting,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(

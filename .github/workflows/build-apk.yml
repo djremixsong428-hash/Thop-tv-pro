@@ -139,17 +139,59 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Verified debug keystore (mode=$keystore_mode, sha256=${cert_sha256:-unknown})."
 
+      - name: Prepare build secrets (.env)
+        id: prepare_env
+        shell: bash
+        env:
+          STARSHARE_SERVER_URL: ${{ secrets.STARSHARE_SERVER_URL }}
+          STARSHARE_USERNAME: ${{ secrets.STARSHARE_USERNAME }}
+          STARSHARE_PASSWORD: ${{ secrets.STARSHARE_PASSWORD }}
+          APP_UPDATE_JSON_URL: ${{ secrets.APP_UPDATE_JSON_URL }}
+        run: |
+          set -euo pipefail
+          has_starshare="false"
+          tmp_env="./.env"
+          : > "$tmp_env"
+          chmod 600 "$tmp_env"
+
+          clean_server="$(printf '%s' "${STARSHARE_SERVER_URL:-}" | tr -d '\r\n')"
+          clean_user="$(printf '%s' "${STARSHARE_USERNAME:-}" | tr -d '\r\n')"
+          clean_pass="$(printf '%s' "${STARSHARE_PASSWORD:-}" | tr -d '\r\n')"
+          clean_update="$(printf '%s' "${APP_UPDATE_JSON_URL:-}" | tr -d '\r\n')"
+
+          if [ -n "$clean_server" ] && [ -n "$clean_user" ] && [ -n "$clean_pass" ]; then
+            printf 'STARSHARE_SERVER_URL=%s\n' "$clean_server" >> "$tmp_env"
+            printf 'STARSHARE_USERNAME=%s\n' "$clean_user" >> "$tmp_env"
+            printf 'STARSHARE_PASSWORD=%s\n' "$clean_pass" >> "$tmp_env"
+            has_starshare="true"
+            echo "Injected Starshare auto-login credentials from GitHub Secrets (values masked)."
+          else
+            echo "Starshare auto-login secrets not set; APK will use saved on-device login or Guest mode."
+          fi
+
+          if [ -n "$clean_update" ]; then
+            printf 'APP_UPDATE_JSON_URL=%s\n' "$clean_update" >> "$tmp_env"
+            echo "Injected APP_UPDATE_JSON_URL from GitHub Secrets."
+          fi
+
+          echo "has_starshare_auto_login=$has_starshare" >> "$GITHUB_OUTPUT"
+
       - name: Build debug APK
         shell: bash
         run: |
           set -euo pipefail
           gradle :app:assembleDebug --stacktrace --no-daemon
 
-      - name: Remove decoded debug keystore
-        if: ${{ always() && steps.prepare_keystore.outputs.keystore_mode == 'persistent' }}
+      - name: Remove temporary build secrets and decoded keystore
+        if: ${{ always() }}
         shell: bash
+        env:
+          KEYSTORE_MODE: ${{ steps.prepare_keystore.outputs.keystore_mode }}
         run: |
-          rm -f ./debug.keystore
+          rm -f ./.env
+          if [ "${KEYSTORE_MODE:-}" = "persistent" ]; then
+            rm -f ./debug.keystore
+          fi
 
       - name: Verify debug APK
         shell: bash
@@ -238,6 +280,7 @@ jobs:
           ASSET_NAME: ${{ steps.prepare_asset.outputs.asset_name }}
           KEYSTORE_MODE: ${{ steps.prepare_keystore.outputs.keystore_mode }}
           CERT_SHA256: ${{ steps.prepare_keystore.outputs.cert_sha256 }}
+          HAS_STARSHARE_AUTO_LOGIN: ${{ steps.prepare_env.outputs.has_starshare_auto_login }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           COMMIT_SHA: ${{ github.sha }}
@@ -260,6 +303,12 @@ jobs:
             signing_note="This APK is signed with a temporary debug keystore. If Android shows 'package conflicts with an existing package', uninstall the old app once before installing (or add DEBUG_KEYSTORE_BASE64 in Repo Secrets for in-place updates)."
           fi
 
+          if [ "${HAS_STARSHARE_AUTO_LOGIN:-false}" = "true" ]; then
+            auto_login_note="Enabled (injected from GitHub Secrets)"
+          else
+            auto_login_note="On-device only (add STARSHARE_SERVER_URL, STARSHARE_USERNAME, STARSHARE_PASSWORD in Repo Secrets for automatic login on fresh install)"
+          fi
+
           release_tag="debug-apk-build-${RUN_NUMBER}-${RUN_ATTEMPT}"
           release_title="Debug APK Build #${RUN_NUMBER}"
           release_notes="$(cat <<EOF
@@ -270,6 +319,7 @@ jobs:
           - Source commit SHA: ${COMMIT_SHA}
           - Signing mode: ${KEYSTORE_MODE}
           - Signing cert SHA-256: ${CERT_SHA256:-unknown}
+          - Auto-login secrets: ${auto_login_note}
 
           Important notes:
           - This APK is intended for testing only.

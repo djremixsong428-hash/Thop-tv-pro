@@ -92,6 +92,10 @@ data class TvAppUiState(
     val activeSeriesId: String = "",
     val activeProviderLabel: String = "Xtream Codes",
     val isStarshareConfigured: Boolean = false,
+    val hasSavedCredentials: Boolean = false,
+    val autoLoginEnabled: Boolean = true,
+    val savedServerUrlHint: String = "",
+    val savedUsernameHint: String = "",
     val isSyncingInBackground: Boolean = false,
     val showConnectOverlay: Boolean = false,
     val statusBannerMessage: String? = null,
@@ -608,9 +612,32 @@ class MainViewModel(
         viewModelScope.launch {
             val starshareCreds = starshareCredentialsFromSecrets()
             val saved = withContext(Dispatchers.IO) { repository.getSavedCredentials() }
-            _uiState.update { it.copy(isStarshareConfigured = starshareCreds != null) }
+            val autoLogin = appPreferences?.autoLoginEnabled?.first() ?: true
+            val serverHint = saved?.serverUrl
+                ?: appPreferences?.lastSavedServerUrl?.first().orEmpty().ifBlank {
+                    starshareCreds?.serverUrl.orEmpty()
+                }
+            val userHint = saved?.username
+                ?: appPreferences?.lastSavedUsername?.first().orEmpty().ifBlank {
+                    starshareCreds?.username.orEmpty()
+                }
+
+            _uiState.update {
+                it.copy(
+                    isStarshareConfigured = starshareCreds != null,
+                    hasSavedCredentials = saved != null,
+                    autoLoginEnabled = autoLogin,
+                    savedServerUrlHint = serverHint,
+                    savedUsernameHint = userHint
+                )
+            }
 
             val targetCreds = saved ?: starshareCreds
+            if (!autoLogin) {
+                _uiState.update { it.copy(authState = AuthUiState.Guest(), showConnectOverlay = false) }
+                return@launch
+            }
+
             if (targetCreds != null) {
                 val label = if (starshareCreds != null &&
                     targetCreds.serverUrl.equals(starshareCreds.serverUrl.trimEnd('/'), ignoreCase = true)
@@ -668,8 +695,15 @@ class MainViewModel(
                     val authResult = repository.authenticateAndSave(targetCreds)
                     authResult.onSuccess { account ->
                         _uiState.update {
-                            it.copy(authState = AuthUiState.Authenticated(account), activeProviderLabel = label)
+                            it.copy(
+                                authState = AuthUiState.Authenticated(account),
+                                activeProviderLabel = label,
+                                hasSavedCredentials = true,
+                                savedServerUrlHint = account.serverUrl,
+                                savedUsernameHint = account.username
+                            )
                         }
+                        appPreferences?.setLastSavedLoginHints(account.serverUrl, account.username)
                         refreshCatalog(force = false)
                     }.onFailure {
                         lastCatalogSyncAttemptMs = System.currentTimeMillis()
@@ -679,11 +713,12 @@ class MainViewModel(
                 }
 
                 connect(
-                    targetCreds.serverUrl,
-                    targetCreds.username,
-                    targetCreds.password,
+                    serverUrl = targetCreds.serverUrl,
+                    username = targetCreds.username,
+                    password = targetCreds.password,
                     openFromOverlay = false,
-                    providerLabel = label
+                    providerLabel = label,
+                    autoLoginOnStartup = true
                 )
                 return@launch
             }
@@ -693,10 +728,81 @@ class MainViewModel(
         }
     }
 
+    fun setAutoLoginEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            appPreferences?.setAutoLoginEnabled(enabled)
+            _uiState.update { it.copy(autoLoginEnabled = enabled) }
+            if (enabled && _uiState.value.authState !is AuthUiState.Authenticated &&
+                _uiState.value.authState !is AuthUiState.Connecting
+            ) {
+                val saved = withContext(Dispatchers.IO) { repository.getSavedCredentials() }
+                val starshare = starshareCredentialsFromSecrets()
+                val target = saved ?: starshare
+                if (target != null) {
+                    val label = if (starshare != null &&
+                        target.serverUrl.equals(starshare.serverUrl.trimEnd('/'), ignoreCase = true)
+                    ) "Starshare" else "Xtream Codes"
+                    connect(
+                        serverUrl = target.serverUrl,
+                        username = target.username,
+                        password = target.password,
+                        openFromOverlay = false,
+                        providerLabel = label,
+                        autoLoginOnStartup = true
+                    )
+                } else {
+                    _uiState.update {
+                        it.copy(statusBannerMessage = "Auto-Login enabled. Enter provider details once to sign in automatically.")
+                    }
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = if (enabled) {
+                            "Auto-Login on startup enabled."
+                        } else {
+                            "Auto-Login on startup paused."
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun autoLoginNow() {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { repository.getSavedCredentials() }
+            val starshare = starshareCredentialsFromSecrets()
+            val target = saved ?: starshare
+            if (target != null) {
+                val label = if (starshare != null &&
+                    target.serverUrl.equals(starshare.serverUrl.trimEnd('/'), ignoreCase = true)
+                ) "Starshare" else "Xtream Codes"
+                connect(
+                    serverUrl = target.serverUrl,
+                    username = target.username,
+                    password = target.password,
+                    openFromOverlay = false,
+                    providerLabel = label,
+                    autoLoginOnStartup = true
+                )
+            } else {
+                openConnectOverlay()
+            }
+        }
+    }
+
     fun connectStarshare() {
         val creds = starshareCredentialsFromSecrets()
         if (creds != null) {
-            connect(creds.serverUrl, creds.username, creds.password, openFromOverlay = false, providerLabel = "Starshare")
+            connect(
+                serverUrl = creds.serverUrl,
+                username = creds.username,
+                password = creds.password,
+                openFromOverlay = false,
+                providerLabel = "Starshare",
+                autoLoginOnStartup = true
+            )
         } else {
             _uiState.update {
                 it.copy(
@@ -725,7 +831,8 @@ class MainViewModel(
         username: String,
         password: String,
         openFromOverlay: Boolean = true,
-        providerLabel: String = "Xtream Codes"
+        providerLabel: String = "Xtream Codes",
+        autoLoginOnStartup: Boolean = true
     ) {
         if (serverUrl.isBlank() || username.isBlank() || password.isBlank()) {
             _uiState.update {
@@ -743,6 +850,8 @@ class MainViewModel(
                 XtreamCredentials(serverUrl = serverUrl, username = username, password = password)
             )
             result.onSuccess { account ->
+                appPreferences?.setAutoLoginEnabled(autoLoginOnStartup)
+                appPreferences?.setLastSavedLoginHints(account.serverUrl, account.username)
                 activeCredentials = XtreamCredentials(
                     serverUrl = account.serverUrl,
                     username = account.username,
@@ -752,6 +861,10 @@ class MainViewModel(
                     it.copy(
                         authState = AuthUiState.Authenticated(account),
                         activeProviderLabel = providerLabel,
+                        hasSavedCredentials = true,
+                        autoLoginEnabled = autoLoginOnStartup,
+                        savedServerUrlHint = account.serverUrl,
+                        savedUsernameHint = account.username,
                         showConnectOverlay = false,
                         selectedTab = TopNavTab.FOR_YOU
                     )
@@ -1353,14 +1466,22 @@ class MainViewModel(
         val prev = _uiState.value
         viewModelScope.launch {
             repository.logout()
+            // Keep GitHub repo link & sync frequency, and pause auto-login after explicit logout
+            if (prev.updateFeedUrl.isNotBlank()) {
+                appPreferences?.setUpdateFeedUrl(prev.updateFeedUrl)
+            }
+            appPreferences?.setAutoLoginEnabled(false)
             _uiState.value = TvAppUiState(
                 authState = AuthUiState.Guest(),
                 showConnectOverlay = false,
                 isStarshareConfigured = prev.isStarshareConfigured,
+                hasSavedCredentials = false,
+                autoLoginEnabled = false,
                 updateState = prev.updateState,
                 showUpdateDialog = prev.showUpdateDialog,
                 installPermissionHint = prev.installPermissionHint,
-                updateFeedUrl = prev.updateFeedUrl
+                updateFeedUrl = prev.updateFeedUrl,
+                connectedGitHubRepo = prev.connectedGitHubRepo
             )
         }
     }

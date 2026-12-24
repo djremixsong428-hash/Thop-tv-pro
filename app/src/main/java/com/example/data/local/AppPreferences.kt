@@ -23,6 +23,18 @@ class AppPreferences(private val context: Context) {
         prefs[KEY_AUTO_PLAY_NEXT] ?: true
     }
 
+    val autoLoginEnabled: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_AUTO_LOGIN_ENABLED] ?: true
+    }
+
+    val lastSavedServerUrl: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_LAST_SERVER_URL].orEmpty()
+    }
+
+    val lastSavedUsername: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_LAST_USERNAME].orEmpty()
+    }
+
     val updateFeedUrl: Flow<String> = context.settingsDataStore.data.map { prefs ->
         prefs[KEY_UPDATE_FEED_URL].orEmpty()
     }
@@ -55,6 +67,19 @@ class AppPreferences(private val context: Context) {
     suspend fun setAutoPlayNextEpisode(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_AUTO_PLAY_NEXT] = enabled
+        }
+    }
+
+    suspend fun setAutoLoginEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_AUTO_LOGIN_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setLastSavedLoginHints(serverUrl: String, username: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_LAST_SERVER_URL] = serverUrl.trim()
+            prefs[KEY_LAST_USERNAME] = username.trim()
         }
     }
 
@@ -119,6 +144,9 @@ class AppPreferences(private val context: Context) {
 
         private val KEY_LIVE_FORMAT = stringPreferencesKey("live_stream_format")
         private val KEY_AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next_episode")
+        private val KEY_AUTO_LOGIN_ENABLED = booleanPreferencesKey("auto_login_enabled")
+        private val KEY_LAST_SERVER_URL = stringPreferencesKey("last_saved_server_url")
+        private val KEY_LAST_USERNAME = stringPreferencesKey("last_saved_username")
         private val KEY_UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
         private val KEY_DISMISSED_UPDATE_CODE = intPreferencesKey("dismissed_update_version_code")
         private val KEY_LAST_CATALOG_SYNC_MS = longPreferencesKey("last_catalog_sync_ms")

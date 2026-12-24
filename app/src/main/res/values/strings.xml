@@ -29,6 +29,15 @@
     <string name="login_security_note">Credentials are encrypted locally with Android Keystore. Use HTTPS when supported by your provider.</string>
     <string name="login_https_required">Please enter a valid server URL (e.g., https://provider.example.com or http://provider.example.com:80).</string>
     <string name="login_fields_required">Server URL, username, and password are required.</string>
+    <string name="login_auto_login_title">Auto-Login on Startup</string>
+    <string name="login_auto_login_subtitle">Automatically sign in and load your catalog every time Thop TV opens.</string>
+    <string name="login_auto_logging_in">Auto-logging in…</string>
+    <string name="login_auto_login_button">Auto-Login Now</string>
+    <string name="settings_auto_login_status_active">Auto-login is active using your encrypted saved credentials.</string>
+    <string name="settings_auto_login_status_secrets">Auto-login is ready via build secrets (Starshare).</string>
+    <string name="settings_auto_login_status_saved">Saved credentials found. Turn on Auto-Login to connect automatically.</string>
+    <string name="settings_auto_login_status_missing">Enter provider credentials once (or add STARSHARE_* GitHub Secrets) to auto-login on every launch.</string>
+    <string name="settings_auto_login_status_off">Auto-login is paused. You can sign in manually anytime.</string>
 
     <!-- Actions & Common -->
     <string name="action_play">Play</string>
