@@ -97,9 +97,11 @@ fun SettingsScreen(
     isStarshareConfigured: Boolean,
     liveStreamFormat: LiveStreamFormat,
     autoPlayNextEpisode: Boolean,
+    autoSyncIntervalHours: Int = com.example.data.local.AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS,
     statusMessage: String?,
     onSelectLiveFormat: (LiveStreamFormat) -> Unit,
     onToggleAutoPlayNext: (Boolean) -> Unit,
+    onSelectAutoSyncIntervalHours: (Int) -> Unit = {},
     onRefreshCatalog: () -> Unit,
     onClearHistory: () -> Unit,
     onClearFavorites: () -> Unit,
@@ -322,6 +324,39 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = TvTextPrimary
                 )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_auto_sync_label),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TvTextSecondary
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_auto_sync_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvTextMuted
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TvCategoryChip(
+                            label = stringResource(R.string.settings_sync_twice_daily),
+                            selected = autoSyncIntervalHours <= com.example.data.local.AppPreferences.SYNC_INTERVAL_TWICE_DAILY_HOURS,
+                            onClick = {
+                                onSelectAutoSyncIntervalHours(com.example.data.local.AppPreferences.SYNC_INTERVAL_TWICE_DAILY_HOURS)
+                            },
+                            testTag = "settings_sync_12h"
+                        )
+                        TvCategoryChip(
+                            label = stringResource(R.string.settings_sync_once_daily),
+                            selected = autoSyncIntervalHours >= com.example.data.local.AppPreferences.SYNC_INTERVAL_ONCE_DAILY_HOURS,
+                            onClick = {
+                                onSelectAutoSyncIntervalHours(com.example.data.local.AppPreferences.SYNC_INTERVAL_ONCE_DAILY_HOURS)
+                            },
+                            testTag = "settings_sync_24h"
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvActionButton(
                         label = stringResource(R.string.action_refresh),

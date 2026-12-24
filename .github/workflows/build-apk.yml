@@ -67,14 +67,15 @@ jobs:
         run: |
           set -euo pipefail
           keytool_bin="${JAVA_HOME:-}/bin/keytool"
+          if [ ! -x "$keytool_bin" ]; then
+            echo "::error::keytool not found at expected Java 17 location: $keytool_bin"
+            exit 1
+          fi
+
           if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > ./debug.keystore
             if [ ! -s ./debug.keystore ]; then
               echo "::error::Decoded DEBUG_KEYSTORE_BASE64 is empty."
-              exit 1
-            fi
-            if [ ! -x "$keytool_bin" ]; then
-              echo "::error::keytool not found at expected Java 17 location: $keytool_bin"
               exit 1
             fi
             "$keytool_bin" -list \
@@ -85,17 +86,28 @@ jobs:
                 echo "::error::DEBUG_KEYSTORE_BASE64 could not be unlocked with alias 'androiddebugkey' and storepass 'android'."
                 exit 1
               }
-            echo "keystore_mode=persistent" >> "$GITHUB_OUTPUT"
+            keystore_mode="persistent"
             echo "Using persistent debug keystore from GitHub Actions secret."
           elif [ -f "./debug.keystore" ]; then
-            echo "keystore_mode=repository" >> "$GITHUB_OUTPUT"
+            keystore_mode="repository"
             echo "Debug keystore already exists at ./debug.keystore; skipping generation."
-          else
-            if [ ! -x "$keytool_bin" ]; then
-              echo "::error::keytool not found at expected Java 17 location: $keytool_bin"
+          elif [ -f "./debug.keystore.base64" ] && [ -s "./debug.keystore.base64" ]; then
+            tr -d '[:space:]' < ./debug.keystore.base64 | base64 --decode > ./debug.keystore
+            if [ ! -s ./debug.keystore ]; then
+              echo "::error::Decoded ./debug.keystore.base64 is empty."
               exit 1
             fi
-
+            "$keytool_bin" -list \
+              -keystore ./debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              >/dev/null 2>&1 || {
+                echo "::error::./debug.keystore.base64 could not be unlocked with alias 'androiddebugkey' and storepass 'android'."
+                exit 1
+              }
+            keystore_mode="persistent"
+            echo "Using persistent debug keystore decoded from ./debug.keystore.base64."
+          else
             "$keytool_bin" -genkeypair \
               -v \
               -storetype PKCS12 \
@@ -111,15 +123,21 @@ jobs:
                 echo "::error::Failed to create temporary debug keystore at ./debug.keystore."
                 exit 1
               }
-            echo "keystore_mode=temporary" >> "$GITHUB_OUTPUT"
-            echo "Generated temporary debug keystore (add DEBUG_KEYSTORE_BASE64 secret for in-place updates)."
+            keystore_mode="temporary"
+            echo "::warning::Using a temporary debug keystore. Add DEBUG_KEYSTORE_BASE64 in Repo Settings -> Secrets -> Actions so future APK updates install in-place without uninstalling."
           fi
 
           if [ ! -f "./debug.keystore" ] || [ ! -s "./debug.keystore" ]; then
             echo "::error::Debug keystore is missing or empty at ./debug.keystore."
             exit 1
           fi
-          echo "Verified debug keystore exists."
+
+          cert_sha256="$("$keytool_bin" -list -v -keystore ./debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n1 || true)"
+          {
+            echo "keystore_mode=$keystore_mode"
+            echo "cert_sha256=${cert_sha256:-unknown}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Verified debug keystore (mode=$keystore_mode, sha256=${cert_sha256:-unknown})."
 
       - name: Build debug APK
         shell: bash
@@ -219,6 +237,7 @@ jobs:
           ASSET_PATH: ${{ steps.prepare_asset.outputs.asset_path }}
           ASSET_NAME: ${{ steps.prepare_asset.outputs.asset_name }}
           KEYSTORE_MODE: ${{ steps.prepare_keystore.outputs.keystore_mode }}
+          CERT_SHA256: ${{ steps.prepare_keystore.outputs.cert_sha256 }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           COMMIT_SHA: ${{ github.sha }}
@@ -249,6 +268,8 @@ jobs:
           - GitHub Actions run number: ${RUN_NUMBER}
           - GitHub Actions run attempt: ${RUN_ATTEMPT}
           - Source commit SHA: ${COMMIT_SHA}
+          - Signing mode: ${KEYSTORE_MODE}
+          - Signing cert SHA-256: ${CERT_SHA256:-unknown}
 
           Important notes:
           - This APK is intended for testing only.

@@ -35,6 +35,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import java.io.IOException
 import java.io.InputStream
 
@@ -209,6 +210,8 @@ class XtreamRepository(
                     onPartialUpdate?.invoke(merged)
                 }
 
+                yield()
+
                 // Step 4: Stream Hindi & Marathi Series (adaptive concurrency, 25s hard cap)
                 val series = withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
                     fetchSeriesByCategories(apiUrl, credentials, allowedSeriesCats, seriesCatMap, seriesCatIds)
@@ -229,6 +232,8 @@ class XtreamRepository(
                     onPartialUpdate?.invoke(merged)
                 }
 
+                yield()
+
                 // Step 5: Stream Hindi & Marathi Movies (adaptive concurrency, 25s hard cap)
                 val movies = withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
                     fetchMoviesByCategories(apiUrl, credentials, allowedMovieCats, vodCatMap, vodCatIds)
@@ -247,6 +252,8 @@ class XtreamRepository(
                     )
                     hasFreshUpdates = true
                 }
+
+                yield()
 
                 // Write catalog cache ONCE per sync to avoid thrashing Fire TV Stick Lite eMMC flash
                 if (hasFreshUpdates) {

@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -127,17 +129,7 @@ fun HomeScreen(
     onCopyDownloadLink: (String) -> Unit = {},
     onOpenDownloadLink: (String) -> Unit = {}
 ) {
-    var activeHeroIndex by remember(heroItems) { mutableIntStateOf(0) }
-
-    LaunchedEffect(heroItems.size, isScreenActive) {
-        // Never auto-rotate hero in background/overlays or on low-RAM Fire TV Stick Lite
-        if (isScreenActive && heroItems.size > 1 && !DevicePerformanceProfile.isLowRamDevice) {
-            while (true) {
-                delay(7500L)
-                activeHeroIndex = (activeHeroIndex + 1) % heroItems.size
-            }
-        }
-    }
+    val listState = rememberLazyListState()
 
     val tmkocSeries = precomputedTmkocSeries ?: remember(snapshot.series) {
         snapshot.series.filter {
@@ -170,25 +162,23 @@ fun HomeScreen(
             (maxHeight * 0.58f).coerceIn(248.dp, 340.dp)
         }
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 36.dp)
         ) {
-            // Featured Hero Banner positioned cleanly below the top bar so the full serial thumbnail is visible
+            // Featured Hero Banner isolated in its own composable so slide changes never recompose the rows below
             if (heroItems.isNotEmpty()) {
-                val safeIndex = activeHeroIndex.coerceIn(0, heroItems.lastIndex)
-                val hero = heroItems[safeIndex]
                 item(key = "hero_banner", contentType = "hero") {
-                    HeroBannerSection(
-                        hero = hero,
+                    HeroBannerCarousel(
+                        heroItems = heroItems,
+                        listState = listState,
+                        isScreenActive = isScreenActive,
                         heroHeight = responsiveHeroHeight,
                         isCompactHeight = isCompactHeight,
-                        totalDots = heroItems.size,
-                        activeDotIndex = safeIndex,
-                        onDotClick = { activeHeroIndex = it },
-                        onPlayClick = { onPlayHero(hero) },
-                        onInfoClick = { onHeroInfo(hero) },
+                        onPlayHero = onPlayHero,
+                        onHeroInfo = onHeroInfo,
                         playFocusRequester = firstContentFocusRequester,
                         upFocusRequester = topNavFocusRequester,
                         showDownloadApkButton = updateState is UpdateCheckState.Available || updateState is UpdateCheckState.ReadyToInstall,
@@ -566,6 +556,52 @@ fun HomeScreen(
 }
 
 @Composable
+private fun HeroBannerCarousel(
+    heroItems: List<HeroBannerItem>,
+    listState: LazyListState,
+    isScreenActive: Boolean,
+    heroHeight: Dp,
+    isCompactHeight: Boolean,
+    onPlayHero: (HeroBannerItem) -> Unit,
+    onHeroInfo: (HeroBannerItem) -> Unit,
+    playFocusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null,
+    showDownloadApkButton: Boolean = false,
+    onDownloadApkClick: () -> Unit = {}
+) {
+    var activeHeroIndex by remember(heroItems) { mutableIntStateOf(0) }
+
+    LaunchedEffect(heroItems.size, isScreenActive, listState) {
+        // Skip auto-rotation on constrained phones/TV sticks and pause while scrolling
+        if (isScreenActive && heroItems.size > 1 && !DevicePerformanceProfile.isConstrainedDevice) {
+            while (true) {
+                delay(7500L)
+                if (!listState.isScrollInProgress) {
+                    activeHeroIndex = (activeHeroIndex + 1) % heroItems.size
+                }
+            }
+        }
+    }
+
+    val safeIndex = activeHeroIndex.coerceIn(0, heroItems.lastIndex)
+    val hero = heroItems[safeIndex]
+    HeroBannerSection(
+        hero = hero,
+        heroHeight = heroHeight,
+        isCompactHeight = isCompactHeight,
+        totalDots = heroItems.size,
+        activeDotIndex = safeIndex,
+        onDotClick = { activeHeroIndex = it },
+        onPlayClick = { onPlayHero(hero) },
+        onInfoClick = { onHeroInfo(hero) },
+        playFocusRequester = playFocusRequester,
+        upFocusRequester = upFocusRequester,
+        showDownloadApkButton = showDownloadApkButton,
+        onDownloadApkClick = onDownloadApkClick
+    )
+}
+
+@Composable
 private fun HeroBannerSection(
     hero: HeroBannerItem,
     heroHeight: Dp,
@@ -581,7 +617,7 @@ private fun HeroBannerSection(
     onDownloadApkClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val heroFilterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Low else FilterQuality.Medium
+    val heroFilterQuality = if (DevicePerformanceProfile.isConstrainedDevice) FilterQuality.Low else FilterQuality.Medium
     val heroRequest = remember(context, hero.imageUrl) {
         hero.imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)

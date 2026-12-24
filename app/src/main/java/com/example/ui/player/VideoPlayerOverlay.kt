@@ -839,21 +839,22 @@ private fun PlayerControlCircle(
     testTag: String
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale = if (DevicePerformanceProfile.isLowRamDevice) {
-        if (isFocused) 1.06f else 1f
+    val scaleState = if (DevicePerformanceProfile.isConstrainedDevice) {
+        null
     } else {
         animateFloatAsState(
             targetValue = if (isFocused) 1.12f else 1f,
             animationSpec = tween(durationMillis = 100),
             label = "playerControlScale"
-        ).value
+        )
     }
     val size = if (isPrimary) 62.dp else 50.dp
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState?.value ?: if (isFocused) 1.06f else 1f
+                scaleX = s
+                scaleY = s
             }
             .size(size)
             .clip(CircleShape)

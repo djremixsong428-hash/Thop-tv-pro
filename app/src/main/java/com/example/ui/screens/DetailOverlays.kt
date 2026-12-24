@@ -159,7 +159,7 @@ fun MovieDetailsOverlay(
                 model = backdropRequest,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                filterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Low else FilterQuality.Medium,
+                filterQuality = if (DevicePerformanceProfile.isConstrainedDevice) FilterQuality.Low else FilterQuality.Medium,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -475,7 +475,7 @@ fun SeriesDetailsOverlay(
                 model = backdropRequest,
                 contentDescription = series.name,
                 contentScale = ContentScale.Crop,
-                filterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Low else FilterQuality.Medium,
+                filterQuality = if (DevicePerformanceProfile.isConstrainedDevice) FilterQuality.Low else FilterQuality.Medium,
                 modifier = Modifier.fillMaxSize()
             )
         }

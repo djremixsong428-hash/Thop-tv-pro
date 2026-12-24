@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.LiveStreamFormat
@@ -30,6 +31,21 @@ class AppPreferences(private val context: Context) {
         prefs[KEY_DISMISSED_UPDATE_CODE] ?: 0
     }
 
+    val lastCatalogSyncMs: Flow<Long> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_LAST_CATALOG_SYNC_MS] ?: 0L
+    }
+
+    val lastUpdateCheckMs: Flow<Long> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_LAST_UPDATE_CHECK_MS] ?: 0L
+    }
+
+    /**
+     * Allowed values: 12 (twice a day, default) or 24 (once a day).
+     */
+    val autoSyncIntervalHours: Flow<Int> = context.settingsDataStore.data.map { prefs ->
+        normalizeSyncIntervalHours(prefs[KEY_AUTO_SYNC_INTERVAL_HOURS] ?: DEFAULT_SYNC_INTERVAL_HOURS)
+    }
+
     suspend fun setLiveStreamFormat(format: LiveStreamFormat) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_LIVE_FORMAT] = format.extension
@@ -54,14 +70,59 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setLastCatalogSyncMs(timestampMs: Long) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_LAST_CATALOG_SYNC_MS] = timestampMs.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun setLastUpdateCheckMs(timestampMs: Long) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_LAST_UPDATE_CHECK_MS] = timestampMs.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun setAutoSyncIntervalHours(hours: Int) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_AUTO_SYNC_INTERVAL_HOURS] = normalizeSyncIntervalHours(hours)
+        }
+    }
+
     suspend fun clear() {
         context.settingsDataStore.edit { it.clear() }
     }
 
-    private companion object {
-        val KEY_LIVE_FORMAT = stringPreferencesKey("live_stream_format")
-        val KEY_AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next_episode")
-        val KEY_UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
-        val KEY_DISMISSED_UPDATE_CODE = intPreferencesKey("dismissed_update_version_code")
+    companion object {
+        const val SYNC_INTERVAL_TWICE_DAILY_HOURS = 12
+        const val SYNC_INTERVAL_ONCE_DAILY_HOURS = 24
+        const val DEFAULT_SYNC_INTERVAL_HOURS = SYNC_INTERVAL_TWICE_DAILY_HOURS
+
+        fun normalizeSyncIntervalHours(hours: Int): Int {
+            return if (hours >= SYNC_INTERVAL_ONCE_DAILY_HOURS) {
+                SYNC_INTERVAL_ONCE_DAILY_HOURS
+            } else {
+                SYNC_INTERVAL_TWICE_DAILY_HOURS
+            }
+        }
+
+        fun shouldRunAutoSync(
+            nowMs: Long,
+            lastSyncMs: Long,
+            intervalHours: Int
+        ): Boolean {
+            if (lastSyncMs <= 0L) return true
+            val elapsedMs = nowMs - lastSyncMs
+            if (elapsedMs < 0L) return true // device clock rolled back
+            val requiredMs = normalizeSyncIntervalHours(intervalHours).toLong() * 60L * 60L * 1000L
+            return elapsedMs >= requiredMs
+        }
+
+        private val KEY_LIVE_FORMAT = stringPreferencesKey("live_stream_format")
+        private val KEY_AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next_episode")
+        private val KEY_UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
+        private val KEY_DISMISSED_UPDATE_CODE = intPreferencesKey("dismissed_update_version_code")
+        private val KEY_LAST_CATALOG_SYNC_MS = longPreferencesKey("last_catalog_sync_ms")
+        private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        private val KEY_AUTO_SYNC_INTERVAL_HOURS = intPreferencesKey("auto_sync_interval_hours")
     }
 }

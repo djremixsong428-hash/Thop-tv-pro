@@ -147,10 +147,20 @@ class MainViewModel(
         initialValue = true
     )
 
+    val autoSyncIntervalHours: StateFlow<Int> = (
+        appPreferences?.autoSyncIntervalHours
+            ?: kotlinx.coroutines.flow.flowOf(AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS)
+        ).stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS
+        )
+
     private var activeCredentials: XtreamCredentials? = null
     private var catalogJob: Job? = null
     private var updateLoopJob: Job? = null
     private var lastAutoUpdateCheckMs: Long = 0L
+    private var lastCatalogSyncAttemptMs: Long = 0L
     private var isAppInForeground: Boolean = true
 
     init {
@@ -161,15 +171,23 @@ class MainViewModel(
     private fun initAutoUpdateCheck() {
         val manager = appUpdateManager ?: return
         viewModelScope.launch {
-            // Let Frame 1 & catalog load get 100% CPU/Wi-Fi on Fire TV Stick Lite
-            delay(4000L)
+            // Defer startup update check so initial render & scrolling stay completely smooth
+            delay(STARTUP_UPDATE_CHECK_DELAY_MS)
             if (!isAppInForeground) return@launch
             val savedUrl = appPreferences?.updateFeedUrl?.first().orEmpty()
             val effectiveUrl = savedUrl.ifBlank { manager.defaultFeedUrlFromSecrets() }
             val repoName = manager.extractGitHubRepoFullName(effectiveUrl).orEmpty()
             _uiState.update { it.copy(updateFeedUrl = effectiveUrl, connectedGitHubRepo = repoName) }
             if (effectiveUrl.isNotBlank()) {
-                checkForAppUpdates(manual = false)
+                val persistedLastCheck = appPreferences?.lastUpdateCheckMs?.first() ?: 0L
+                val intervalHours = appPreferences?.autoSyncIntervalHours?.first()
+                    ?: AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS
+                lastAutoUpdateCheckMs = maxOf(lastAutoUpdateCheckMs, persistedLastCheck)
+                if (!_uiState.value.isSyncingInBackground &&
+                    AppPreferences.shouldRunAutoSync(System.currentTimeMillis(), lastAutoUpdateCheckMs, intervalHours)
+                ) {
+                    checkForAppUpdates(manual = false)
+                }
             } else {
                 _uiState.update { it.copy(updateState = UpdateCheckState.NotConfigured) }
             }
@@ -211,15 +229,22 @@ class MainViewModel(
         val currentState = _uiState.value.updateState
         if (currentState is UpdateCheckState.Checking ||
             currentState is UpdateCheckState.Downloading ||
-            currentState is UpdateCheckState.ReadyToInstall
+            currentState is UpdateCheckState.ReadyToInstall ||
+            _uiState.value.isSyncingInBackground
         ) return
-        val now = System.currentTimeMillis()
-        if (now - lastAutoUpdateCheckMs < AUTO_UPDATE_RESUME_INTERVAL_MS) return
-        if (_uiState.value.updateFeedUrl.isNotBlank()) {
-            checkForAppUpdates(manual = false)
-        } else {
-            val manager = appUpdateManager ?: return
-            viewModelScope.launch {
+        val manager = appUpdateManager ?: return
+        viewModelScope.launch {
+            val persistedLastCheck = appPreferences?.lastUpdateCheckMs?.first() ?: 0L
+            val intervalHours = appPreferences?.autoSyncIntervalHours?.first()
+                ?: AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS
+            val effectiveLastCheck = maxOf(lastAutoUpdateCheckMs, persistedLastCheck)
+            lastAutoUpdateCheckMs = effectiveLastCheck
+            if (!AppPreferences.shouldRunAutoSync(System.currentTimeMillis(), effectiveLastCheck, intervalHours)) {
+                return@launch
+            }
+            if (_uiState.value.updateFeedUrl.isNotBlank()) {
+                checkForAppUpdates(manual = false)
+            } else {
                 val savedUrl = appPreferences?.updateFeedUrl?.first().orEmpty()
                 val effectiveUrl = savedUrl.ifBlank { manager.defaultFeedUrlFromSecrets() }
                 if (effectiveUrl.isNotBlank()) {
@@ -421,7 +446,10 @@ class MainViewModel(
                 }
                 return@launch
             }
-            lastAutoUpdateCheckMs = System.currentTimeMillis()
+            if (!manual && _uiState.value.isSyncingInBackground) return@launch
+            val now = System.currentTimeMillis()
+            lastAutoUpdateCheckMs = now
+            appPreferences?.setLastUpdateCheckMs(now)
             _uiState.update { it.copy(updateState = UpdateCheckState.Checking, installPermissionHint = false) }
             val result = manager.checkForUpdate(url)
             val dismissedCode = appPreferences?.dismissedUpdateVersionCode?.first() ?: 0
@@ -519,6 +547,15 @@ class MainViewModel(
 
     fun installReadyUpdate(ready: UpdateCheckState.ReadyToInstall, hostContext: Context? = null) {
         val manager = appUpdateManager ?: return
+        manager.validateApkFile(ready.apkFile)?.let { validationError ->
+            _uiState.update {
+                it.copy(
+                    installPermissionHint = false,
+                    updateState = UpdateCheckState.Error(validationError, ready.info)
+                )
+            }
+            return
+        }
         if (!manager.canRequestPackageInstalls()) {
             _uiState.update { it.copy(installPermissionHint = true) }
             val opened = if (hostContext != null) {
@@ -598,8 +635,14 @@ class MainViewModel(
                         timezone = "",
                         allowedFormats = emptyList()
                     )
+                    val now = System.currentTimeMillis()
                     val cacheAgeMs = withContext(Dispatchers.IO) { repository.cachedCatalogAgeMs() }
-                    val cacheIsFresh = cacheAgeMs != null && cacheAgeMs < 30L * 60L * 1000L
+                    val cacheModifiedMs = cacheAgeMs?.let { now - it } ?: 0L
+                    val persistedSyncMs = appPreferences?.lastCatalogSyncMs?.first() ?: 0L
+                    val intervalHours = appPreferences?.autoSyncIntervalHours?.first()
+                        ?: AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS
+                    val effectiveLastSyncMs = maxOf(persistedSyncMs, cacheModifiedMs)
+                    val syncIsDue = AppPreferences.shouldRunAutoSync(now, effectiveLastSyncMs, intervalHours)
                     _uiState.update {
                         it.copy(
                             authState = AuthUiState.Authenticated(placeholderAccount),
@@ -611,22 +654,25 @@ class MainViewModel(
                             selectedCatchUpChannel = it.selectedCatchUpChannel ?: firstCatchUp,
                             activeProviderLabel = label,
                             showConnectOverlay = false,
-                            isSyncingInBackground = !cacheIsFresh
+                            isSyncingInBackground = false
                         )
                     }
-                    if (cacheIsFresh) {
-                        // Cache is fresh (<30 min): avoid startup HTTP/CPU storm on Fire TV Stick Lite.
-                        // Users can always trigger an immediate manual refresh from Settings/Top bar.
+                    if (!syncIsDue) {
+                        // Already synced within the configured 12h/24h window: zero startup lag & network load.
                         return@launch
                     }
-                    // Stale cache: silently verify credentials and refresh catalog in background
+                    // Let Home render and settle smoothly before starting a background sync
+                    delay(STARTUP_BACKGROUND_SYNC_DELAY_MS)
+                    if (!isAppInForeground) return@launch
+                    _uiState.update { it.copy(isSyncingInBackground = true) }
                     val authResult = repository.authenticateAndSave(targetCreds)
                     authResult.onSuccess { account ->
                         _uiState.update {
                             it.copy(authState = AuthUiState.Authenticated(account), activeProviderLabel = label)
                         }
-                        refreshCatalog()
+                        refreshCatalog(force = false)
                     }.onFailure {
+                        lastCatalogSyncAttemptMs = System.currentTimeMillis()
                         _uiState.update { it.copy(isSyncingInBackground = false) }
                     }
                     return@launch
@@ -758,40 +804,57 @@ class MainViewModel(
                 }
             }
             if (existingSnapshot != null) {
+                if (!force) {
+                    val now = System.currentTimeMillis()
+                    val persistedSyncMs = appPreferences?.lastCatalogSyncMs?.first() ?: 0L
+                    val intervalHours = appPreferences?.autoSyncIntervalHours?.first()
+                        ?: AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS
+                    val effectiveLastSyncMs = maxOf(persistedSyncMs, lastCatalogSyncAttemptMs)
+                    if (!AppPreferences.shouldRunAutoSync(now, effectiveLastSyncMs, intervalHours)) {
+                        return@launch
+                    }
+                }
                 _uiState.update { it.copy(isSyncingInBackground = true) }
             }
 
             try {
+                // Avoid intermediate UI rebuilds when cached content is already on screen so browsing never lags
+                val partialCallback: ((CatalogSnapshot) -> Unit)? = if (seedSnapshot == null) {
+                    { partial ->
+                        val mergedPartial = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(partial)
+                        val derived = buildDerivedCatalogData(mergedPartial)
+                        val partialCatchUp = mergedPartial.liveChannels.firstOrNull { it.tvArchive }
+                            ?: mergedPartial.liveChannels.firstOrNull()
+                        _uiState.update { state ->
+                            if (state.catalogState is CatalogUiState.Ready && !state.isSyncingInBackground) {
+                                state
+                            } else {
+                                state.copy(
+                                    catalogState = CatalogUiState.Ready(mergedPartial),
+                                    heroItems = derived.heroItems,
+                                    serialChannelGroups = derived.serialChannelGroups,
+                                    tmkocSeries = derived.tmkocSeries,
+                                    sabLiveChannels = derived.sabLiveChannels,
+                                    selectedCatchUpChannel = state.selectedCatchUpChannel ?: partialCatchUp,
+                                    isSyncingInBackground = true
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+
                 val result = withTimeoutOrNull(55_000L) {
                     repository.loadFullCatalog(
                         credentials = creds,
                         existingCatalog = seedSnapshot,
-                        onPartialUpdate = { partial ->
-                            // Runs on repository's IO thread — zero Main thread regex/sorting!
-                            val mergedPartial = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(partial)
-                            val derived = buildDerivedCatalogData(mergedPartial)
-                            val partialCatchUp = mergedPartial.liveChannels.firstOrNull { it.tvArchive }
-                                ?: mergedPartial.liveChannels.firstOrNull()
-                            _uiState.update { state ->
-                                if (state.catalogState is CatalogUiState.Ready && !state.isSyncingInBackground) {
-                                    state
-                                } else {
-                                    state.copy(
-                                        catalogState = CatalogUiState.Ready(mergedPartial),
-                                        heroItems = derived.heroItems,
-                                        serialChannelGroups = derived.serialChannelGroups,
-                                        tmkocSeries = derived.tmkocSeries,
-                                        sabLiveChannels = derived.sabLiveChannels,
-                                        selectedCatchUpChannel = state.selectedCatchUpChannel ?: partialCatchUp,
-                                        isSyncingInBackground = true
-                                    )
-                                }
-                            }
-                        }
+                        onPartialUpdate = partialCallback
                     )
                 }
 
                 if (result == null) {
+                    lastCatalogSyncAttemptMs = System.currentTimeMillis()
                     // Hard sync timeout reached — keep whatever partial/cached content already loaded!
                     _uiState.update { state ->
                         if (state.catalogState is CatalogUiState.Ready) {
@@ -808,7 +871,15 @@ class MainViewModel(
 
                 result
                     .onSuccess { snapshot ->
+                        val finishedAt = System.currentTimeMillis()
+                        lastCatalogSyncAttemptMs = finishedAt
+                        appPreferences?.setLastCatalogSyncMs(finishedAt)
                         val mergedSnapshot = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(snapshot)
+                        if (seedSnapshot != null && !hasCatalogChanged(seedSnapshot, mergedSnapshot)) {
+                            // Data unchanged — skip heavy recomputation & full-screen recomposition
+                            _uiState.update { it.copy(isSyncingInBackground = false) }
+                            return@onSuccess
+                        }
                         val derived = withContext(Dispatchers.Default) { buildDerivedCatalogData(mergedSnapshot) }
                         val firstCatchUp = mergedSnapshot.liveChannels.firstOrNull { it.tvArchive }
                             ?: mergedSnapshot.liveChannels.firstOrNull()
@@ -835,6 +906,7 @@ class MainViewModel(
                         }
                     }
                     .onFailure { error ->
+                        lastCatalogSyncAttemptMs = System.currentTimeMillis()
                         _uiState.update { state ->
                             if (state.catalogState is CatalogUiState.Ready) {
                                 state.copy(isSyncingInBackground = false)
@@ -852,6 +924,19 @@ class MainViewModel(
                 _uiState.update { it.copy(isSyncingInBackground = false) }
             }
         }
+    }
+
+    private fun hasCatalogChanged(old: CatalogSnapshot, updated: CatalogSnapshot): Boolean {
+        if (old.liveChannels.size != updated.liveChannels.size ||
+            old.movies.size != updated.movies.size ||
+            old.series.size != updated.series.size ||
+            old.liveCategories.size != updated.liveCategories.size ||
+            old.movieCategories.size != updated.movieCategories.size ||
+            old.seriesCategories.size != updated.seriesCategories.size
+        ) return true
+        return old.liveChannels != updated.liveChannels ||
+            old.movies != updated.movies ||
+            old.series != updated.series
     }
 
     fun selectTab(tab: TopNavTab) {
@@ -1231,6 +1316,19 @@ class MainViewModel(
         viewModelScope.launch { repository.setAutoPlayNextEpisode(enabled) }
     }
 
+    fun setAutoSyncIntervalHours(hours: Int) {
+        val normalized = AppPreferences.normalizeSyncIntervalHours(hours)
+        viewModelScope.launch {
+            appPreferences?.setAutoSyncIntervalHours(normalized)
+            val label = if (normalized == AppPreferences.SYNC_INTERVAL_ONCE_DAILY_HOURS) {
+                "Auto-sync set to once a day (every 24 hours)."
+            } else {
+                "Auto-sync set to twice a day (every 12 hours)."
+            }
+            _uiState.update { it.copy(statusBannerMessage = label) }
+        }
+    }
+
     fun clearWatchHistory() {
         viewModelScope.launch {
             repository.clearWatchHistory()
@@ -1386,7 +1484,8 @@ class MainViewModel(
     }
 
     private companion object {
-        const val AUTO_UPDATE_RESUME_INTERVAL_MS = 15L * 60L * 1000L
-        const val AUTO_UPDATE_POLL_INTERVAL_MS = 60L * 60L * 1000L
+        const val STARTUP_BACKGROUND_SYNC_DELAY_MS = 3_000L
+        const val STARTUP_UPDATE_CHECK_DELAY_MS = 8_000L
+        const val AUTO_UPDATE_POLL_INTERVAL_MS = 12L * 60L * 60L * 1000L
     }
 }

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
@@ -82,9 +83,6 @@ private val PosterBottomScrimBrush = Brush.verticalGradient(
     0.0f to Color.Transparent,
     0.45f to Color.Black.copy(alpha = 0.45f),
     1.0f to Color.Black.copy(alpha = 0.92f)
-)
-private val PosterFallbackBrush = Brush.linearGradient(
-    listOf(Color(0xFF1A101D), TvSurface, Color(0xFF240D18))
 )
 private val CardShape14 = RoundedCornerShape(14.dp)
 private val CardShape12 = RoundedCornerShape(12.dp)
@@ -110,7 +108,7 @@ fun TvFocusableCard(
     content: @Composable (isFocused: Boolean) -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scaleState = if (DevicePerformanceProfile.isLowRamDevice) {
+    val scaleState = if (DevicePerformanceProfile.isConstrainedDevice) {
         null
     } else {
         animateFloatAsState(
@@ -312,12 +310,15 @@ fun PosterArtwork(
     decodeHeightPx: Int = 225
 ) {
     val context = LocalContext.current
+    var isLoaded by remember(imageUrl) { mutableStateOf(false) }
     val request = remember(context, imageUrl, decodeWidthPx, decodeHeightPx) {
         imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
                 .size(decodeWidthPx, decodeHeightPx)
                 .precision(Precision.INEXACT)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .allowHardware(true)
                 .allowRgb565(true)
                 .crossfade(false)
@@ -325,21 +326,25 @@ fun PosterArtwork(
         }
     }
     Box(
-        modifier = modifier.background(PosterFallbackBrush),
+        modifier = if (isLoaded) modifier else modifier.background(TvSurface),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = fallbackIcon,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.14f),
-            modifier = Modifier.size(38.dp)
-        )
+        if (!isLoaded) {
+            Icon(
+                imageVector = fallbackIcon,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.14f),
+                modifier = Modifier.size(38.dp)
+            )
+        }
         if (request != null) {
             AsyncImage(
                 model = request,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                filterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Low else FilterQuality.Medium,
+                filterQuality = if (DevicePerformanceProfile.isConstrainedDevice) FilterQuality.Low else FilterQuality.Medium,
+                onSuccess = { if (!isLoaded) isLoaded = true },
+                onError = { if (isLoaded) isLoaded = false },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -353,13 +358,16 @@ fun ChannelLogoTile(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val logoSizePx = if (DevicePerformanceProfile.isLowRamDevice) 96 else 144
+    var isLoaded by remember(imageUrl) { mutableStateOf(false) }
+    val logoSizePx = if (DevicePerformanceProfile.isConstrainedDevice) 96 else 144
     val request = remember(context, imageUrl, logoSizePx) {
         imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
                 .size(logoSizePx, logoSizePx)
                 .precision(Precision.INEXACT)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .allowHardware(true)
                 .allowRgb565(true)
                 .crossfade(false)
@@ -373,18 +381,22 @@ fun ChannelLogoTile(
             .border(1.dp, TvCardBorderHighlight, CardShape10),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = Icons.Filled.LiveTv,
-            contentDescription = null,
-            tint = TvCrimson.copy(alpha = 0.65f),
-            modifier = Modifier.size(24.dp)
-        )
+        if (!isLoaded) {
+            Icon(
+                imageVector = Icons.Filled.LiveTv,
+                contentDescription = null,
+                tint = TvCrimson.copy(alpha = 0.65f),
+                modifier = Modifier.size(24.dp)
+            )
+        }
         if (request != null) {
             AsyncImage(
                 model = request,
                 contentDescription = channelName,
                 contentScale = ContentScale.Fit,
-                filterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Low else FilterQuality.Medium,
+                filterQuality = if (DevicePerformanceProfile.isConstrainedDevice) FilterQuality.Low else FilterQuality.Medium,
+                onSuccess = { if (!isLoaded) isLoaded = true },
+                onError = { if (isLoaded) isLoaded = false },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(6.dp)
@@ -403,14 +415,14 @@ fun TvActionButton(
     testTag: String = "tv_action_button"
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale = if (DevicePerformanceProfile.isLowRamDevice) {
-        if (isFocused) 1.03f else 1f
+    val scaleState = if (DevicePerformanceProfile.isConstrainedDevice) {
+        null
     } else {
         animateFloatAsState(
             targetValue = if (isFocused) 1.055f else 1f,
             animationSpec = FastFocusAnimSpec,
             label = "tvBtnScale"
-        ).value
+        )
     }
     val bgColor = when {
         isPrimary && isFocused -> TvCrimsonGlow
@@ -434,8 +446,9 @@ fun TvActionButton(
         modifier = modifier
             .height(48.dp)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState?.value ?: if (isFocused) 1.03f else 1f
+                scaleX = s
+                scaleY = s
             }
             .onFocusChanged { isFocused = it.isFocused }
             .clip(CardShape8)

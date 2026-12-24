@@ -77,7 +77,7 @@ fun SearchScreen(
     topNavFocusRequester: FocusRequester? = null
 ) {
     val cleanQuery = query.trim()
-    val maxResults = if (DevicePerformanceProfile.isLowRamDevice) 24 else 40
+    val maxResults = if (DevicePerformanceProfile.isConstrainedDevice) 24 else 40
 
     var searchResults by remember {
         mutableStateOf(Triple(emptyList<LiveChannel>(), emptyList<MovieItem>(), emptyList<SeriesItem>()))

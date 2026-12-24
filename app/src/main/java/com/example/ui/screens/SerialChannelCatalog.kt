@@ -575,7 +575,7 @@ fun SerialChannelBoxCard(
                     model = logoRequest,
                     contentDescription = group.brand.displayName,
                     contentScale = ContentScale.Fit,
-                    filterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Low else FilterQuality.Medium,
+                    filterQuality = if (DevicePerformanceProfile.isConstrainedDevice) FilterQuality.Low else FilterQuality.Medium,
                     onSuccess = { logoLoaded = true },
                     onError = {
                         logoLoaded = false

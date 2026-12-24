@@ -87,12 +87,22 @@ class AppContainer(application: Application) {
         .retryOnConnectionFailure(true)
         .build()
 
-    // Dedicated lightweight image client sharing the same pool & preferring WebP thumbnails.
+    private val imageDispatcher = Dispatcher().apply {
+        maxRequests = DevicePerformanceProfile.maxConcurrentImageRequests
+        maxRequestsPerHost = DevicePerformanceProfile.maxConcurrentImagePerHost
+    }
+
+    // Dedicated lightweight image client with its own dispatcher so poster scrolling never blocks API calls.
     val imageOkHttpClient: OkHttpClient by lazy {
-        okHttpClient.newBuilder()
+        OkHttpClient.Builder()
+            .dispatcher(imageDispatcher)
+            .connectionPool(ConnectionPool(if (lowRam) 4 else 6, 2, TimeUnit.MINUTES))
             .addNetworkInterceptor(WebpAcceptInterceptor())
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
@@ -179,6 +189,7 @@ class MyAndroidTvApplication : Application(), ImageLoaderFactory {
                     .build()
             }
             .respectCacheHeaders(false)
+            .bitmapFactoryMaxParallelism(DevicePerformanceProfile.bitmapDecodeParallelism)
             .allowHardware(true)
             .allowRgb565(true)
             .crossfade(false)
@@ -187,9 +198,11 @@ class MyAndroidTvApplication : Application(), ImageLoaderFactory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
-            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
-        ) {
+        // Do NOT wipe memory cache on TRIM_MEMORY_UI_HIDDEN (20) — keeps returning to Thop TV instant.
+        val isSeverePressure = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+            (DevicePerformanceProfile.isLowRamDevice && level == ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        if (isSeverePressure) {
             runCatching { Coil.imageLoader(this).memoryCache?.clear() }
             if (::container.isInitialized) {
                 container.trimIdleResources()

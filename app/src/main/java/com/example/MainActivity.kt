@@ -155,6 +155,7 @@ private fun MyAndroidTvApp(
     val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
     val liveStreamFormat by viewModel.liveStreamFormat.collectAsStateWithLifecycle()
     val autoPlayNextEpisode by viewModel.autoPlayNextEpisode.collectAsStateWithLifecycle()
+    val autoSyncIntervalHours by viewModel.autoSyncIntervalHours.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppInForeground by remember { mutableStateOf(true) }
@@ -223,9 +224,11 @@ private fun MyAndroidTvApp(
                         isStarshareConfigured = uiState.isStarshareConfigured,
                         liveStreamFormat = liveStreamFormat,
                         autoPlayNextEpisode = autoPlayNextEpisode,
+                        autoSyncIntervalHours = autoSyncIntervalHours,
                         statusMessage = uiState.statusBannerMessage,
                         onSelectLiveFormat = viewModel::setLiveStreamFormat,
                         onToggleAutoPlayNext = viewModel::setAutoPlayNextEpisode,
+                        onSelectAutoSyncIntervalHours = viewModel::setAutoSyncIntervalHours,
                         onRefreshCatalog = {
                             if (isAuthenticated) {
                                 viewModel.refreshCatalog(force = true)

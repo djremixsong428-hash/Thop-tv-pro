@@ -292,14 +292,14 @@ private fun NavIconCircle(
     onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale = if (DevicePerformanceProfile.isLowRamDevice) {
-        if (isFocused) 1.04f else 1f
+    val scaleState = if (DevicePerformanceProfile.isConstrainedDevice) {
+        null
     } else {
         animateFloatAsState(
             targetValue = if (isFocused) 1.07f else 1f,
             animationSpec = NavIconScaleAnim,
             label = "navIconScale"
-        ).value
+        )
     }
     val circleColor = when {
         isAccent -> TvCrimson
@@ -318,8 +318,9 @@ private fun NavIconCircle(
         modifier = Modifier
             .size(48.dp)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState?.value ?: if (isFocused) 1.04f else 1f
+                scaleX = s
+                scaleY = s
             }
             .onFocusChanged { isFocused = it.isFocused }
             .clip(CircleShape)

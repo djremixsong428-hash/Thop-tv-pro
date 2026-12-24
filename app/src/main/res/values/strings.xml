@@ -82,6 +82,10 @@
     <string name="settings_data_section">Library &amp; Privacy</string>
     <string name="settings_stream_format">Live Stream Format</string>
     <string name="settings_auto_next">Auto-play Next Episode</string>
+    <string name="settings_auto_sync_label">Auto-Sync Frequency</string>
+    <string name="settings_auto_sync_desc">Limits automatic catalog &amp; update checks to prevent lag.</string>
+    <string name="settings_sync_twice_daily">Twice a day (12h)</string>
+    <string name="settings_sync_once_daily">Once a day (24h)</string>
     <string name="settings_server_label">Connected Server</string>
     <string name="settings_user_label">Username</string>
     <string name="settings_status_label">Account Status</string>
@@ -138,7 +142,7 @@
     <string name="update_channel_desc">Alerts when a newer version of Thop TV is available.</string>
     <string name="update_permission_needed">Allow “Install unknown apps” for Thop TV (Fire TV Stick: Settings → My Fire TV → Developer Options → Install unknown apps → Thop TV → ON), then tap Install Update.</string>
     <string name="update_auto_check_label">Automatic Checks</string>
-    <string name="update_auto_check_value">On launch, resume &amp; every hour</string>
+    <string name="update_auto_check_value">Once or twice daily (every 12–24h)</string>
     <string name="update_pill_available">Update v%1$s</string>
     <string name="update_pill_ready">Install v%1$s</string>
 

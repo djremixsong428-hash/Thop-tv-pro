@@ -466,7 +466,7 @@ class AppUpdateManager(
         }
     }
 
-    private fun validateApkFile(apkFile: File): String? {
+    internal fun validateApkFile(apkFile: File): String? {
         if (!apkFile.exists() || apkFile.length() < 4096L) {
             return "Downloaded file is incomplete or empty. Check your HTTPS APK link."
         }
@@ -484,28 +484,58 @@ class AppUpdateManager(
             return "Downloaded file is not a valid APK. Make sure downloadUrl points directly to the .apk file (not a web page)."
         }
 
-        val archiveInfo = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageArchiveInfo(
-                    apkFile.absolutePath,
-                    PackageManager.PackageInfoFlags.of(signingQueryFlags().toLong())
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, signingQueryFlags())
-            }
-        }.getOrNull() ?: return "APK file could not be parsed. Re-upload a valid signed APK and try again."
+        val archiveInfo = queryArchiveInfoWithSigning(apkFile)
+            ?: return "APK file could not be parsed. Re-upload a valid signed APK and try again."
 
         if (archiveInfo.packageName != context.packageName) {
             return "This APK belongs to a different app (${archiveInfo.packageName}) and cannot update Thop TV."
         }
 
+        val candidateVersionCode = packageVersionCode(archiveInfo)
+        val installedVersionCode = BuildConfig.VERSION_CODE.toLong()
+        if (isVersionDowngrade(installedVersionCode, candidateVersionCode)) {
+            return "Cannot downgrade from versionCode $installedVersionCode to $candidateVersionCode. Build a newer version on GitHub first."
+        }
+
         val installedDigests = getInstalledSigningCertDigests()
-        val candidateDigests = extractSigningCertDigests(archiveInfo)
+        val candidateDigests = getArchiveSigningCertDigests(apkFile, archiveInfo)
         if (!hasMatchingSigningCertificate(installedDigests, candidateDigests)) {
-            return "Signing key mismatch: this APK was signed with a different key than your installed Thop TV app, so Android cannot update it in-place. Uninstall the old Thop TV once to install this build, or configure a persistent keystore secret in GitHub Actions so future updates install without uninstalling."
+            return "Signing key mismatch: this APK was signed with a different key than your installed Thop TV app, so Android cannot update it in-place. Add DEBUG_KEYSTORE_BASE64 in GitHub Repo Secrets for future in-place updates, or uninstall the old Thop TV once to install this build."
         }
         return null
+    }
+
+    private fun packageVersionCode(info: android.content.pm.PackageInfo): Long {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+    }
+
+    internal fun isVersionDowngrade(installedVersionCode: Long, candidateVersionCode: Long): Boolean {
+        return installedVersionCode > 0L && candidateVersionCode > 0L && candidateVersionCode < installedVersionCode
+    }
+
+    private fun queryArchiveInfoWithSigning(apkFile: File): android.content.pm.PackageInfo? {
+        val primaryFlag = signingQueryFlags()
+        val primary = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(primaryFlag.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, primaryFlag)
+            }
+        }.getOrNull()
+        if (primary != null) return primary
+        @Suppress("DEPRECATION")
+        return runCatching {
+            context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+        }.getOrNull()
     }
 
     private fun signingQueryFlags(): Int {
@@ -518,7 +548,7 @@ class AppUpdateManager(
     }
 
     private fun getInstalledSigningCertDigests(): Set<String> {
-        val packageInfo = runCatching {
+        val primaryInfo = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.packageManager.getPackageInfo(
                     context.packageName,
@@ -528,23 +558,71 @@ class AppUpdateManager(
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageInfo(context.packageName, signingQueryFlags())
             }
-        }.getOrNull() ?: return emptySet()
-        return extractSigningCertDigests(packageInfo)
+        }.getOrNull()
+        val fromPrimary = primaryInfo?.let(::extractSigningCertDigests).orEmpty()
+        if (fromPrimary.isNotEmpty()) return fromPrimary
+
+        // Fallback for OEM Android builds where GET_SIGNING_CERTIFICATES returns empty
+        @Suppress("DEPRECATION")
+        val legacyInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNATURES.toLong())
+                )
+            } else {
+                context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            }
+        }.getOrNull()
+        return legacyInfo?.let(::extractLegacySigningCertDigests).orEmpty()
+    }
+
+    private fun getArchiveSigningCertDigests(
+        apkFile: File,
+        archiveInfo: android.content.pm.PackageInfo
+    ): Set<String> {
+        val fromPrimary = extractSigningCertDigests(archiveInfo)
+        if (fromPrimary.isNotEmpty()) return fromPrimary
+
+        // Fallback for OEM Android builds where getPackageArchiveInfo omits signingInfo
+        @Suppress("DEPRECATION")
+        val legacyInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNATURES.toLong())
+                )
+            } else {
+                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+            }
+        }.getOrNull()
+        return legacyInfo?.let(::extractLegacySigningCertDigests).orEmpty()
     }
 
     private fun extractSigningCertDigests(packageInfo: android.content.pm.PackageInfo): Set<String> {
-        val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val signingInfo = packageInfo.signingInfo ?: return emptySet()
-            if (signingInfo.hasMultipleSigners()) {
-                signingInfo.apkContentsSigners
-            } else {
-                signingInfo.signingCertificateHistory
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = packageInfo.signingInfo
+            if (signingInfo != null) {
+                val raw = if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory?.takeIf { it.isNotEmpty() }
+                        ?: signingInfo.apkContentsSigners
+                }
+                val hashed = hashSignatures(raw)
+                if (hashed.isNotEmpty()) return hashed
             }
-        } else {
-            @Suppress("DEPRECATION")
-            packageInfo.signatures
-        } ?: return emptySet()
+        }
+        return extractLegacySigningCertDigests(packageInfo)
+    }
 
+    private fun extractLegacySigningCertDigests(packageInfo: android.content.pm.PackageInfo): Set<String> {
+        @Suppress("DEPRECATION")
+        return hashSignatures(packageInfo.signatures)
+    }
+
+    private fun hashSignatures(rawSignatures: Array<android.content.pm.Signature>?): Set<String> {
+        if (rawSignatures.isNullOrEmpty()) return emptySet()
         return rawSignatures.mapNotNull { signature ->
             runCatching {
                 MessageDigest.getInstance("SHA-256")

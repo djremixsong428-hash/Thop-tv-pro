@@ -170,4 +170,38 @@ class GitHubUpdateManagerTest {
         assertTrue(manager.hasMatchingSigningCertificate(emptySet(), setOf("def456")))
         assertTrue(manager.hasMatchingSigningCertificate(setOf("abc123"), emptySet()))
     }
+
+    @Test
+    fun `throttles auto sync to once or twice daily`() {
+        val hourMs = 60L * 60L * 1000L
+        val base = 1_700_000_000_000L
+
+        assertEquals(12, com.example.data.local.AppPreferences.normalizeSyncIntervalHours(1))
+        assertEquals(12, com.example.data.local.AppPreferences.normalizeSyncIntervalHours(12))
+        assertEquals(24, com.example.data.local.AppPreferences.normalizeSyncIntervalHours(24))
+        assertEquals(24, com.example.data.local.AppPreferences.normalizeSyncIntervalHours(48))
+
+        // First run (never synced)
+        assertTrue(com.example.data.local.AppPreferences.shouldRunAutoSync(base, 0L, 12))
+        // Within 12 hours -> skip
+        assertFalse(com.example.data.local.AppPreferences.shouldRunAutoSync(base + 11 * hourMs, base, 12))
+        // At 12 hours -> run (twice daily)
+        assertTrue(com.example.data.local.AppPreferences.shouldRunAutoSync(base + 12 * hourMs, base, 12))
+        // Once daily (24h): skip at 12h and 23h, run at 24h
+        assertFalse(com.example.data.local.AppPreferences.shouldRunAutoSync(base + 12 * hourMs, base, 24))
+        assertFalse(com.example.data.local.AppPreferences.shouldRunAutoSync(base + 23 * hourMs, base, 24))
+        assertTrue(com.example.data.local.AppPreferences.shouldRunAutoSync(base + 24 * hourMs, base, 24))
+        // Clock rolled backwards -> allow sync
+        assertTrue(com.example.data.local.AppPreferences.shouldRunAutoSync(base - hourMs, base, 12))
+    }
+
+    @Test
+    fun `blocks version code downgrades and allows equal or newer builds`() {
+        val manager = createManager()
+
+        assertTrue(manager.isVersionDowngrade(installedVersionCode = 2L, candidateVersionCode = 1L))
+        assertFalse(manager.isVersionDowngrade(installedVersionCode = 2L, candidateVersionCode = 2L))
+        assertFalse(manager.isVersionDowngrade(installedVersionCode = 2L, candidateVersionCode = 3L))
+        assertFalse(manager.isVersionDowngrade(installedVersionCode = 0L, candidateVersionCode = 1L))
+    }
 }
