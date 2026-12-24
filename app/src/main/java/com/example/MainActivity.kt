@@ -231,7 +231,7 @@ private fun MyAndroidTvApp(
                                 viewModel.refreshCatalog(force = true)
                                 viewModel.selectTab(TopNavTab.FOR_YOU)
                             } else {
-                                viewModel.connectStarshare()
+                                viewModel.checkForAppUpdates(manual = true)
                             }
                         },
                         onClearHistory = viewModel::clearWatchHistory,

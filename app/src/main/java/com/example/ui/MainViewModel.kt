@@ -247,12 +247,12 @@ class MainViewModel(
 
     fun saveUpdateFeedUrlAndCheck(url: String) {
         val manager = appUpdateManager ?: return
-        val rawClean = url.trim()
+        val rawClean = manager.normalizeUserRepoInput(url)
         viewModelScope.launch {
             if (rawClean.isNotEmpty() && !manager.isValidHttpsUrl(rawClean)) {
                 _uiState.update {
                     it.copy(
-                        updateState = UpdateCheckState.Error("Please enter a valid public HTTPS GitHub repo URL (https://github.com/OWNER/REPO) or version.json link.")
+                        updateState = UpdateCheckState.Error("Enter OWNER/REPO or a public HTTPS GitHub URL (e.g., https://github.com/OWNER/REPO).")
                     )
                 }
                 return@launch

@@ -10,15 +10,25 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -43,15 +53,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.AccountInfo
@@ -100,15 +118,27 @@ fun SettingsScreen(
     onOpenExternalUrl: (String) -> Unit = {}
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
-    var draftUpdateUrl by remember(updateFeedUrl) { mutableStateOf(updateFeedUrl) }
+    val friendlyRepoUrl = remember(connectedGitHubRepo, updateFeedUrl) {
+        if (connectedGitHubRepo.isNotBlank()) "https://github.com/$connectedGitHubRepo" else updateFeedUrl
+    }
+    var draftUpdateUrl by remember(friendlyRepoUrl) { mutableStateOf(friendlyRepoUrl) }
+    val scrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
+    val githubInputFocusRequester = remember { FocusRequester() }
+    var githubSectionScrollY by remember { mutableStateOf(0) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(TvObsidian)
+            .statusBarsPadding()
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(top = 90.dp, start = 28.dp, end = 28.dp, bottom = 36.dp),
+            .windowInsetsPadding(
+                WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Horizontal)
+            )
+            .verticalScroll(scrollState)
+            .padding(top = 74.dp, start = 24.dp, end = 24.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Text(
@@ -177,24 +207,30 @@ fun SettingsScreen(
                 } else {
                     Text(
                         text = if (isStarshareConfigured) {
-                            "Starshare credentials are ready in Secrets. Tap below to connect without entering a password."
+                            "No login required for built-in Live TV. Starshare is ready in Secrets if you want to load your full provider catalog."
                         } else {
-                            "Browsing without login. Add Starshare or another Xtream Codes provider to load Live TV, Catch Up EPG, Movies, and Series."
+                            "Using Thop TV without login. Built-in Live TV, Search, Favorites, and Settings work right away. Connect an optional Xtream Codes provider only if you have private channels."
                         },
                         style = MaterialTheme.typography.bodyLarge,
                         color = TvTextSecondary
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isStarshareConfigured) {
+                            TvActionButton(
+                                label = "Connect Starshare",
+                                icon = Icons.Filled.Shield,
+                                isPrimary = true,
+                                onClick = onConnectStarshare,
+                                testTag = "settings_starshare_button"
+                            )
+                        }
                         TvActionButton(
-                            label = if (isStarshareConfigured) "Connect Starshare" else "Add Starshare",
-                            icon = Icons.Filled.Shield,
-                            isPrimary = true,
-                            onClick = onConnectStarshare,
-                            testTag = "settings_starshare_button"
-                        )
-                        TvActionButton(
-                            label = "Other Xtream",
+                            label = "Optional Provider Setup",
                             icon = Icons.Filled.Refresh,
+                            isPrimary = false,
                             onClick = onConnectAccount,
                             testTag = "settings_connect_button"
                         )
@@ -325,7 +361,12 @@ fun SettingsScreen(
             color = TvSurface,
             shape = RoundedCornerShape(16.dp),
             border = BorderStroke(1.dp, if (isRepoConnected) TvLiveGreen.copy(alpha = 0.45f) else TvCardBorder),
-            modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    githubSectionScrollY = (coords.positionInParent().y.toInt() - 120).coerceAtLeast(0)
+                }
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -390,6 +431,13 @@ fun SettingsScreen(
                     label = { Text(stringResource(R.string.update_url_label)) },
                     placeholder = { Text(stringResource(R.string.update_url_hint), color = TvTextMuted) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { onSaveUpdateFeedUrl(draftUpdateUrl) }
+                    ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.White,
                         unfocusedBorderColor = TvCardBorder,
@@ -399,8 +447,42 @@ fun SettingsScreen(
                         unfocusedLabelColor = TvTextSecondary
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("settings_update_url_input")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(githubInputFocusRequester)
+                        .testTag("settings_update_url_input")
                 )
+
+                val inlineStatus: Pair<String, Color>? = when (updateState) {
+                    is UpdateCheckState.Checking -> "Checking GitHub releases…" to Color(0xFF38BDF8)
+                    is UpdateCheckState.Error -> updateState.message to Color(0xFFF59E0B)
+                    is UpdateCheckState.Available -> "Update available: ${updateState.info.displayVersion}" to TvLiveGreen
+                    is UpdateCheckState.UpToDate -> {
+                        val rel = updateState.latestRelease
+                        if (rel != null) {
+                            "Connected • Latest release ${rel.displayVersion}" to TvLiveGreen
+                        } else {
+                            "Up to date (v${updateState.currentVersionName})" to TvLiveGreen
+                        }
+                    }
+                    else -> null
+                }
+                if (inlineStatus != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(inlineStatus.second.copy(alpha = 0.14f))
+                            .border(1.dp, inlineStatus.second.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            text = inlineStatus.first,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvTextPrimary
+                        )
+                    }
+                }
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -493,6 +575,12 @@ fun SettingsScreen(
                 }
             },
             onCheckUpdates = onCheckForUpdates,
+            onOpenGitHubSettings = {
+                coroutineScope.launch {
+                    scrollState.animateScrollTo(githubSectionScrollY)
+                    runCatching { githubInputFocusRequester.requestFocus() }
+                }
+            },
             onCopyDownloadLink = onCopyDownloadLink,
             onOpenDownloadLink = onOpenExternalUrl,
             testTagPrefix = "settings_release"

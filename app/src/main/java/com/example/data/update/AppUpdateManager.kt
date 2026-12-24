@@ -51,6 +51,16 @@ data class AppUpdateInfo(
 
     val formattedFileSize: String
         get() = formatFileSize(fileSizeBytes)
+
+    val displayVersion: String
+        get() = when {
+            versionName.startsWith("debug-apk-build-", ignoreCase = true) -> {
+                val build = versionName.removePrefix("debug-apk-build-").substringBefore('-')
+                "Build #$build"
+            }
+            versionName.startsWith("v", ignoreCase = true) -> versionName
+            else -> "v$versionName"
+        }
 }
 
 fun formatFileSize(bytes: Long): String {
@@ -155,6 +165,39 @@ class AppUpdateManager(
         return "https://github.com/$fullName"
     }
 
+    /**
+     * Cleans user-typed GitHub inputs from phones/TV keyboards while keeping
+     * non-GitHub custom update manifest URLs strictly HTTPS-only.
+     */
+    fun normalizeUserRepoInput(raw: String): String {
+        val cleaned = raw
+            .replace("\u200B", "")
+            .replace("\u00A0", " ")
+            .trim()
+            .trim('"', '\'')
+            .trimEnd('/')
+        if (cleaned.isEmpty()) return ""
+        if (SHORT_GITHUB_REPO_REGEX.matches(cleaned)) {
+            val parts = cleaned.split('/')
+            val owner = parts[0]
+            val repo = parts[1].removeSuffix(".git")
+            if (GITHUB_OWNER_REGEX.matches(owner) && GITHUB_REPO_REGEX.matches(repo)) {
+                return "https://github.com/$owner/$repo"
+            }
+        }
+        if (cleaned.startsWith("github.com/", ignoreCase = true) ||
+            cleaned.startsWith("www.github.com/", ignoreCase = true)
+        ) {
+            return "https://$cleaned"
+        }
+        if (cleaned.startsWith("http://github.com/", ignoreCase = true) ||
+            cleaned.startsWith("http://www.github.com/", ignoreCase = true)
+        ) {
+            return "https://" + cleaned.removePrefix("http://").removePrefix("HTTP://")
+        }
+        return cleaned
+    }
+
     fun normalizeFeedUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isEmpty() || !isValidHttpsUrl(trimmed)) return ""
@@ -207,13 +250,23 @@ class AppUpdateManager(
 
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
+                    if (response.code == 404 && isGitHubApi && repoFullName.isNotBlank()) {
+                        val fallbackRelease = fetchNewestReleaseFromList(repoFullName)
+                        if (fallbackRelease != null) {
+                            return@withContext if (isNewerUpdate(fallbackRelease)) {
+                                UpdateCheckState.Available(fallbackRelease)
+                            } else {
+                                UpdateCheckState.UpToDate(BuildConfig.VERSION_NAME, latestRelease = fallbackRelease)
+                            }
+                        }
+                    }
                     val hint = when (response.code) {
                         404 -> if (isGitHubApi) {
                             verifyGitHubRepoExistsMessage(repoFullName)
                         } else {
                             "Update file not found (HTTP 404)."
                         }
-                        403 -> if (isGitHubApi) "GitHub API rate limit reached or repository is private. Try again later or use a public release." else "Access denied (HTTP 403)."
+                        403 -> if (isGitHubApi) "GitHub API rate limit reached or repository is private. Try again later or make the repository public." else "Access denied (HTTP 403)."
                         else -> "Update server returned HTTP ${response.code}."
                     }
                     return@withContext UpdateCheckState.Error(hint)
@@ -245,6 +298,34 @@ class AppUpdateManager(
         }
     }
 
+    private fun fetchNewestReleaseFromList(repoFullName: String): AppUpdateInfo? {
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://api.github.com/repos/$repoFullName/releases?per_page=10")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "ThopTV-Android-Updater/${BuildConfig.VERSION_NAME}")
+                .header("Cache-Control", "no-cache")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body?.string() ?: return null
+                if (body.length > MAX_JSON_BYTES * 2) return null
+                parseGitHubReleaseListJson(body, repoFullName)
+            }
+        }.getOrNull()
+    }
+
+    internal fun parseGitHubReleaseListJson(rawJson: String, repoFullName: String = ""): AppUpdateInfo? = runCatching {
+        val array = org.json.JSONArray(rawJson)
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            if (obj.optBoolean("draft", false)) continue
+            val parsed = parseGitHubReleaseJson(obj, repoFullName)
+            if (parsed != null) return@runCatching parsed
+        }
+        null
+    }.getOrNull()
+
     private fun verifyGitHubRepoExistsMessage(repoFullName: String): String {
         if (repoFullName.isBlank()) {
             return "No published GitHub Release found yet. Publish a Release APK first."
@@ -257,11 +338,11 @@ class AppUpdateManager(
                 .build()
             okHttpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
-                    "Connected to $repoFullName, but no Release APK is published yet. Run the Release APK workflow to publish v1.0+."
+                    "Connected to $repoFullName, but no Release APK is published yet. Push to main so GitHub Actions builds it."
                 } else if (resp.code == 404) {
-                    "GitHub repository '$repoFullName' was not found or is private."
+                    "GitHub repository '$repoFullName' was not found or is private. Make sure the repository is Public and check the spelling."
                 } else {
-                    "No published GitHub Release found for $repoFullName yet."
+                    "No published GitHub Release found for $repoFullName yet (HTTP ${resp.code})."
                 }
             }
         }.getOrDefault("No published GitHub Release found yet. Publish a Release APK first.")
@@ -731,6 +812,7 @@ class AppUpdateManager(
 
     companion object {
         const val EXTRA_OPEN_UPDATE_DIALOG = "extra_open_update_dialog"
+        const val DEFAULT_GITHUB_RELEASES_API_URL = "https://api.github.com/repos/djremixsong428-hash/Thop-tv-pro/releases/latest"
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
         private const val DEFAULT_RELEASE_APK_ASSET = "thop-tv-release.apk"
         private const val UPDATE_CHANNEL_ID = "thop_tv_updates"
@@ -742,6 +824,7 @@ class AppUpdateManager(
         private val VERSION_CODE_REGEX = Regex("versionCode[`\\s:=]+(\\d+)", RegexOption.IGNORE_CASE)
         private val GITHUB_OWNER_REGEX = Regex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
         private val GITHUB_REPO_REGEX = Regex("^[A-Za-z0-9._-]{1,100}$")
+        private val SHORT_GITHUB_REPO_REGEX = Regex("^[A-Za-z0-9-]+/[A-Za-z0-9._-]+(?:\\.git)?$")
         private val IPV4_REGEX = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
     }
 }

@@ -203,7 +203,7 @@ fun ReleaseSummaryCard(
                     ReleaseMetaBadge(
                         icon = Icons.Filled.NewReleases,
                         label = stringResource(R.string.release_version_label),
-                        value = "v${release.versionName}" +
+                        value = release.displayVersion +
                             if (release.versionCode > 0) " (#${release.versionCode})" else "",
                         accent = TvLiveGreen
                     )
@@ -395,7 +395,7 @@ fun ReleaseSummaryCard(
                             label = when {
                                 isReady -> stringResource(R.string.update_install_now)
                                 isDownloading -> "Downloading…"
-                                else -> "${stringResource(R.string.update_download_apk_button)} v${release.versionName}"
+                                else -> "${stringResource(R.string.update_download_apk_button)} ${release.displayVersion}"
                             },
                             icon = if (isReady) Icons.Filled.InstallMobile else Icons.Filled.Download,
                             isPrimary = true,

@@ -119,6 +119,37 @@ class GitHubUpdateManagerTest {
         assertNull(manager.extractGitHubRepoFullName("https://github.com/only-owner"))
         assertEquals("", manager.normalizeFeedUrl("https://github.com/only-owner"))
 
+        assertEquals("https://github.com/example-user/thop-tv", manager.normalizeUserRepoInput("example-user/thop-tv"))
+        assertEquals("https://github.com/example-user/thop-tv", manager.normalizeUserRepoInput("github.com/example-user/thop-tv"))
+        assertEquals("https://github.com/example-user/thop-tv", manager.normalizeUserRepoInput("http://github.com/example-user/thop-tv"))
+        assertEquals("http://example.com/version.json", manager.normalizeUserRepoInput("http://example.com/version.json"))
+        assertFalse(manager.isValidHttpsUrl(manager.normalizeUserRepoInput("http://example.com/version.json")))
+
+        val releaseListJson = """
+            [
+              {
+                "draft": true,
+                "tag_name": "v9.9.9",
+                "assets": [
+                  { "name": "draft.apk", "browser_download_url": "https://github.com/example-user/thop-tv/releases/download/v9.9.9/draft.apk" }
+                ]
+              },
+              {
+                "draft": false,
+                "prerelease": true,
+                "tag_name": "v1.3.0-beta",
+                "published_at": "2026-12-23T12:00:00Z",
+                "assets": [
+                  { "name": "thop-tv-debug-build-4.apk", "size": 20971520, "browser_download_url": "https://github.com/example-user/thop-tv/releases/download/v1.3.0-beta/thop-tv-debug-build-4.apk" }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val listParsed = manager.parseGitHubReleaseListJson(releaseListJson, "example-user/thop-tv")
+        assertNotNull(listParsed)
+        assertEquals("1.3.0-beta", listParsed!!.versionName)
+        assertEquals("20.0 MB", listParsed.formattedFileSize)
+
         assertEquals("0 KB".takeIf { false } ?: "", com.example.data.update.formatFileSize(0L))
         assertEquals("512 KB", com.example.data.update.formatFileSize(512L * 1024L))
         assertEquals("12.5 MB", com.example.data.update.formatFileSize((12.5 * 1024 * 1024).toLong()))

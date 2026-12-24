@@ -119,7 +119,7 @@
     <string name="release_copy_link_button">Copy Link</string>
     <string name="release_open_browser_button">Open Link</string>
     <string name="release_sha_verified">SHA-256 Verified</string>
-    <string name="release_not_connected_body">Connect your public GitHub repository in Settings to show real release versions, file size, release date, and verified APK download links.</string>
+    <string name="release_not_connected_body">No login is needed to use Thop TV. Tap Connect GitHub to link your public GitHub repository and display real release versions, file size, release date, and verified APK download links.</string>
     <string name="release_no_asset_body">No verified Release APK is published yet. Publish a Release on GitHub to enable downloads.</string>
     <string name="update_available_title">Update Available</string>
     <string name="update_now">Download APK</string>

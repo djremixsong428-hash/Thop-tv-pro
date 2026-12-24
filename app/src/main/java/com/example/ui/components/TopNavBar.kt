@@ -89,9 +89,9 @@ private val PrimaryNavTabs = listOf(
 )
 
 private val TopNavGradientBrush = Brush.verticalGradient(
-    0.0f to TvObsidian.copy(alpha = 0.94f),
-    0.6f to TvObsidian.copy(alpha = 0.52f),
-    1.0f to Color.Transparent
+    0.0f to TvObsidian,
+    0.82f to TvObsidian.copy(alpha = 0.96f),
+    1.0f to TvObsidian.copy(alpha = 0.0f)
 )
 private val NavPillShape = RoundedCornerShape(50)
 private val LogoShape = RoundedCornerShape(8.dp)
@@ -136,7 +136,7 @@ fun TvTopNavBar(
                 WindowInsets.navigationBars.union(WindowInsets.displayCutout)
                     .only(WindowInsetsSides.Horizontal)
             )
-            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Brand icon only (no text label) — excluded from D-pad so focus stays on visible nav controls
@@ -268,7 +268,7 @@ private fun NavPillTab(
                 shape = NavPillShape
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 15.dp)
+            .padding(horizontal = 13.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {

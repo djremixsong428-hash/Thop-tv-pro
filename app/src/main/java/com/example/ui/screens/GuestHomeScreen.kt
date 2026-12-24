@@ -225,7 +225,7 @@ fun GuestHomeScreen(
                     val heroApkLabel = when (updateState) {
                         is UpdateCheckState.ReadyToInstall -> stringResource(R.string.update_install_now)
                         is UpdateCheckState.Downloading -> "${updateState.progressPercent}%"
-                        is UpdateCheckState.Available -> "Download APK v${updateState.info.versionName}"
+                        is UpdateCheckState.Available -> "Download APK ${updateState.info.displayVersion}"
                         else -> stringResource(R.string.update_download_apk_button)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
