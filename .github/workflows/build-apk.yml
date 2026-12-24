@@ -59,14 +59,38 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Create temporary debug keystore
+      - name: Prepare debug keystore
+        id: prepare_keystore
         shell: bash
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
-          if [ -f "./debug.keystore" ]; then
-            echo "Temporary debug keystore already exists at ./debug.keystore; skipping generation."
+          keytool_bin="${JAVA_HOME:-}/bin/keytool"
+          if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > ./debug.keystore
+            if [ ! -s ./debug.keystore ]; then
+              echo "::error::Decoded DEBUG_KEYSTORE_BASE64 is empty."
+              exit 1
+            fi
+            if [ ! -x "$keytool_bin" ]; then
+              echo "::error::keytool not found at expected Java 17 location: $keytool_bin"
+              exit 1
+            fi
+            "$keytool_bin" -list \
+              -keystore ./debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              >/dev/null 2>&1 || {
+                echo "::error::DEBUG_KEYSTORE_BASE64 could not be unlocked with alias 'androiddebugkey' and storepass 'android'."
+                exit 1
+              }
+            echo "keystore_mode=persistent" >> "$GITHUB_OUTPUT"
+            echo "Using persistent debug keystore from GitHub Actions secret."
+          elif [ -f "./debug.keystore" ]; then
+            echo "keystore_mode=repository" >> "$GITHUB_OUTPUT"
+            echo "Debug keystore already exists at ./debug.keystore; skipping generation."
           else
-            keytool_bin="${JAVA_HOME:-}/bin/keytool"
             if [ ! -x "$keytool_bin" ]; then
               echo "::error::keytool not found at expected Java 17 location: $keytool_bin"
               exit 1
@@ -87,19 +111,27 @@ jobs:
                 echo "::error::Failed to create temporary debug keystore at ./debug.keystore."
                 exit 1
               }
+            echo "keystore_mode=temporary" >> "$GITHUB_OUTPUT"
+            echo "Generated temporary debug keystore (add DEBUG_KEYSTORE_BASE64 secret for in-place updates)."
           fi
 
           if [ ! -f "./debug.keystore" ] || [ ! -s "./debug.keystore" ]; then
-            echo "::error::Temporary debug keystore is missing or empty at ./debug.keystore."
+            echo "::error::Debug keystore is missing or empty at ./debug.keystore."
             exit 1
           fi
-          echo "Verified temporary debug keystore exists."
+          echo "Verified debug keystore exists."
 
       - name: Build debug APK
         shell: bash
         run: |
           set -euo pipefail
           gradle :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Remove decoded debug keystore
+        if: ${{ always() && steps.prepare_keystore.outputs.keystore_mode == 'persistent' }}
+        shell: bash
+        run: |
+          rm -f ./debug.keystore
 
       - name: Verify debug APK
         shell: bash
@@ -186,6 +218,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ASSET_PATH: ${{ steps.prepare_asset.outputs.asset_path }}
           ASSET_NAME: ${{ steps.prepare_asset.outputs.asset_name }}
+          KEYSTORE_MODE: ${{ steps.prepare_keystore.outputs.keystore_mode }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           COMMIT_SHA: ${{ github.sha }}
@@ -202,6 +235,12 @@ jobs:
             exit 1
           fi
 
+          if [ "$KEYSTORE_MODE" = "persistent" ] || [ "$KEYSTORE_MODE" = "repository" ]; then
+            signing_note="This APK is signed with a persistent debug keystore, so future builds using the same keystore update in-place without uninstalling."
+          else
+            signing_note="This APK is signed with a temporary debug keystore. If Android shows 'package conflicts with an existing package', uninstall the old app once before installing (or add DEBUG_KEYSTORE_BASE64 in Repo Secrets for in-place updates)."
+          fi
+
           release_tag="debug-apk-build-${RUN_NUMBER}-${RUN_ATTEMPT}"
           release_title="Debug APK Build #${RUN_NUMBER}"
           release_notes="$(cat <<EOF
@@ -214,7 +253,7 @@ jobs:
           Important notes:
           - This APK is intended for testing only.
           - This APK is not a Play Store production release.
-          - This APK is signed only with a temporary debug keystore.
+          - ${signing_note}
           EOF
           )"
 

@@ -159,4 +159,15 @@ class GitHubUpdateManagerTest {
         assertEquals(0, manager.compareVersionNames("v1.0", "1.0.0"))
         assertFalse(manager.compareVersionNames("0.9", "1.0") > 0)
     }
+
+    @Test
+    fun `detects signing certificate mismatch and allows rotation or unavailable certs`() {
+        val manager = createManager()
+
+        assertTrue(manager.hasMatchingSigningCertificate(setOf("abc123"), setOf("abc123")))
+        assertTrue(manager.hasMatchingSigningCertificate(setOf("oldkey"), setOf("oldkey", "newkey")))
+        assertFalse(manager.hasMatchingSigningCertificate(setOf("abc123"), setOf("def456")))
+        assertTrue(manager.hasMatchingSigningCertificate(emptySet(), setOf("def456")))
+        assertTrue(manager.hasMatchingSigningCertificate(setOf("abc123"), emptySet()))
+    }
 }

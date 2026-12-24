@@ -488,18 +488,78 @@ class AppUpdateManager(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.packageManager.getPackageArchiveInfo(
                     apkFile.absolutePath,
-                    PackageManager.PackageInfoFlags.of(0)
+                    PackageManager.PackageInfoFlags.of(signingQueryFlags().toLong())
                 )
             } else {
                 @Suppress("DEPRECATION")
-                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, signingQueryFlags())
             }
         }.getOrNull() ?: return "APK file could not be parsed. Re-upload a valid signed APK and try again."
 
         if (archiveInfo.packageName != context.packageName) {
             return "This APK belongs to a different app (${archiveInfo.packageName}) and cannot update Thop TV."
         }
+
+        val installedDigests = getInstalledSigningCertDigests()
+        val candidateDigests = extractSigningCertDigests(archiveInfo)
+        if (!hasMatchingSigningCertificate(installedDigests, candidateDigests)) {
+            return "Signing key mismatch: this APK was signed with a different key than your installed Thop TV app, so Android cannot update it in-place. Uninstall the old Thop TV once to install this build, or configure a persistent keystore secret in GitHub Actions so future updates install without uninstalling."
+        }
         return null
+    }
+
+    private fun signingQueryFlags(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+    }
+
+    private fun getInstalledSigningCertDigests(): Set<String> {
+        val packageInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(signingQueryFlags().toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, signingQueryFlags())
+            }
+        }.getOrNull() ?: return emptySet()
+        return extractSigningCertDigests(packageInfo)
+    }
+
+    private fun extractSigningCertDigests(packageInfo: android.content.pm.PackageInfo): Set<String> {
+        val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = packageInfo.signingInfo ?: return emptySet()
+            if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            packageInfo.signatures
+        } ?: return emptySet()
+
+        return rawSignatures.mapNotNull { signature ->
+            runCatching {
+                MessageDigest.getInstance("SHA-256")
+                    .digest(signature.toByteArray())
+                    .joinToString("") { "%02x".format(it) }
+            }.getOrNull()
+        }.toSet()
+    }
+
+    internal fun hasMatchingSigningCertificate(
+        installedDigests: Set<String>,
+        candidateDigests: Set<String>
+    ): Boolean {
+        if (installedDigests.isEmpty() || candidateDigests.isEmpty()) return true
+        return installedDigests.any { it in candidateDigests }
     }
 
     fun canRequestPackageInstalls(): Boolean {
