@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Shield
@@ -45,6 +47,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.update.AppUpdateInfo
 import com.example.data.update.UpdateCheckState
+import com.example.data.update.formatFileSize
 import com.example.ui.theme.TvCardBorder
 import com.example.ui.theme.TvCrimson
 import com.example.ui.theme.TvCrimsonDark
@@ -61,6 +64,8 @@ fun UpdateAvailableDialog(
     installPermissionHint: Boolean,
     onUpdateNow: (AppUpdateInfo) -> Unit,
     onInstallReady: (UpdateCheckState.ReadyToInstall) -> Unit,
+    onCopyDownloadLink: (String) -> Unit = {},
+    onOpenDownloadLink: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val info = when (updateState) {
@@ -128,9 +133,13 @@ fun UpdateAvailableDialog(
                             style = MaterialTheme.typography.headlineSmall,
                             color = TvTextPrimary
                         )
+                        val metaText = buildList {
+                            add("v${BuildConfig.VERSION_NAME} → v${info.versionName}")
+                            if (info.formattedFileSize.isNotBlank()) add(info.formattedFileSize)
+                            if (info.publishedAt.isNotBlank()) add(info.publishedAt)
+                        }.joinToString(" • ")
                         Text(
-                            text = "v${BuildConfig.VERSION_NAME} → v${info.versionName}" +
-                                if (info.publishedAt.isNotBlank()) " • ${info.publishedAt}" else "",
+                            text = metaText,
                             style = MaterialTheme.typography.labelLarge,
                             color = TvLiveGreen,
                             fontWeight = FontWeight.SemiBold
@@ -181,18 +190,38 @@ fun UpdateAvailableDialog(
                 }
 
                 if (updateState is UpdateCheckState.Downloading) {
+                    val downloadedText = formatFileSize(updateState.downloadedBytes)
+                    val totalText = formatFileSize(updateState.totalBytes)
+                    val progressText = when {
+                        downloadedText.isNotBlank() && totalText.isNotBlank() ->
+                            "Downloading… $downloadedText / $totalText (${updateState.progressPercent}%)"
+                        downloadedText.isNotBlank() ->
+                            "Downloading… $downloadedText"
+                        else -> "Downloading update… ${updateState.progressPercent}%"
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LinearProgressIndicator(
-                            progress = { (updateState.progressPercent / 100f).coerceIn(0f, 1f) },
-                            color = TvCrimson,
-                            trackColor = Color.White.copy(alpha = 0.2f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                        )
+                        if (updateState.totalBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = { (updateState.progressPercent / 100f).coerceIn(0f, 1f) },
+                                color = TvCrimson,
+                                trackColor = Color.White.copy(alpha = 0.2f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = TvCrimson,
+                                trackColor = Color.White.copy(alpha = 0.2f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                        }
                         Text(
-                            text = "Downloading update… ${updateState.progressPercent}%",
+                            text = progressText,
                             style = MaterialTheme.typography.labelLarge,
                             color = TvTextSecondary
                         )
@@ -226,6 +255,28 @@ fun UpdateAvailableDialog(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
+                if (!isDownloading && info.downloadUrl.startsWith("https://", ignoreCase = true)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TvActionButton(
+                            label = stringResource(R.string.release_copy_link_button),
+                            icon = Icons.Filled.ContentCopy,
+                            isPrimary = false,
+                            onClick = { onCopyDownloadLink(info.downloadUrl) },
+                            testTag = "update_copy_link_button"
+                        )
+                        TvActionButton(
+                            label = stringResource(R.string.release_open_browser_button),
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            isPrimary = false,
+                            onClick = { onOpenDownloadLink(info.downloadUrl) },
+                            testTag = "update_open_link_button"
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
@@ -244,7 +295,7 @@ fun UpdateAvailableDialog(
                             label = stringResource(R.string.update_install_now),
                             icon = Icons.Filled.InstallMobile,
                             isPrimary = true,
-                            onClick = { onInstallReady(updateState as UpdateCheckState.ReadyToInstall) },
+                            onClick = { onInstallReady(updateState) },
                             modifier = Modifier.focusRequester(primaryFocusRequester),
                             testTag = "update_install_button"
                         )

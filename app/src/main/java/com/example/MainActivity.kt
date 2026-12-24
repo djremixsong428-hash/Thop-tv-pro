@@ -93,9 +93,15 @@ import com.example.ui.theme.TvTextPrimary
 import okhttp3.OkHttpClient
 
 class MainActivity : ComponentActivity() {
+    private var openUpdateDialogRequested by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        openUpdateDialogRequested = intent?.getBooleanExtra(
+            com.example.data.update.AppUpdateManager.EXTRA_OPEN_UPDATE_DIALOG,
+            false
+        ) == true
 
         val appContainer = (application as MyAndroidTvApplication).container
 
@@ -109,12 +115,30 @@ class MainActivity : ComponentActivity() {
                             appPreferences = appContainer.preferences
                         )
                     )
+                    LaunchedEffect(openUpdateDialogRequested) {
+                        if (openUpdateDialogRequested) {
+                            vm.openUpdateDialog()
+                            openUpdateDialogRequested = false
+                        }
+                    }
                     MyAndroidTvApp(
                         viewModel = vm,
                         playerOkHttpClientProvider = { appContainer.playerOkHttpClient }
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(
+                com.example.data.update.AppUpdateManager.EXTRA_OPEN_UPDATE_DIALOG,
+                false
+            )
+        ) {
+            openUpdateDialogRequested = true
         }
     }
 }
@@ -192,6 +216,7 @@ private fun MyAndroidTvApp(
 
             when {
                 uiState.selectedTab == TopNavTab.SETTINGS -> {
+                    val settingsHostContext = LocalContext.current
                     SettingsScreen(
                         account = authenticatedAccount,
                         providerLabel = uiState.activeProviderLabel,
@@ -216,9 +241,14 @@ private fun MyAndroidTvApp(
                         onLogout = viewModel::logout,
                         updateState = uiState.updateState,
                         updateFeedUrl = uiState.updateFeedUrl,
+                        connectedGitHubRepo = uiState.connectedGitHubRepo,
                         onSaveUpdateFeedUrl = viewModel::saveUpdateFeedUrlAndCheck,
+                        onDisconnectGitHub = viewModel::disconnectGitHubRepo,
                         onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
-                        onOpenUpdateDialog = viewModel::openUpdateDialog
+                        onOpenUpdateDialog = viewModel::openUpdateDialog,
+                        onDownloadApk = { viewModel.downloadLatestApk(settingsHostContext) },
+                        onCopyDownloadLink = viewModel::copyApkDownloadLink,
+                        onOpenExternalUrl = { url -> viewModel.openReleaseExternalUrl(url, settingsHostContext) }
                     )
                 }
 
@@ -240,16 +270,26 @@ private fun MyAndroidTvApp(
                     )
                 }
 
-                // Guest mode: open straight into full JioTV+-style UI with zero forced login wall
+                // Guest mode: open straight into full login-free UI with zero forced login wall
                 !isAuthenticated -> {
+                    val guestHostContext = LocalContext.current
                     when (uiState.selectedTab) {
                         TopNavTab.FOR_YOU -> GuestHomeScreen(
                             isStarshareConfigured = uiState.isStarshareConfigured,
                             isConnecting = authState is AuthUiState.Connecting,
                             errorMessage = (authState as? AuthUiState.Guest)?.errorMessage,
+                            updateState = uiState.updateState,
+                            connectedGitHubRepo = uiState.connectedGitHubRepo,
+                            isUpdateConfigured = uiState.updateFeedUrl.isNotBlank(),
                             onSelectTab = viewModel::selectTab,
+                            onPlayLive = viewModel::playLiveChannel,
                             onConnectStarshare = viewModel::connectStarshare,
                             onOpenConnect = viewModel::openConnectOverlay,
+                            onDownloadApk = { viewModel.downloadLatestApk(guestHostContext) },
+                            onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
+                            onOpenGitHubSettings = viewModel::openGitHubSettings,
+                            onCopyDownloadLink = viewModel::copyApkDownloadLink,
+                            onOpenDownloadLink = { url -> viewModel.openReleaseExternalUrl(url, guestHostContext) },
                             firstContentFocusRequester = contentFocusRequester,
                             topNavFocusRequester = topNavFocusRequester
                         )
@@ -274,14 +314,38 @@ private fun MyAndroidTvApp(
                             firstContentFocusRequester = contentFocusRequester,
                             topNavFocusRequester = topNavFocusRequester
                         )
+                        TopNavTab.SEARCH -> {
+                            val guestSnapshot = remember {
+                                com.example.data.repository.CatalogSnapshot(
+                                    liveCategories = emptyList(),
+                                    liveChannels = com.example.data.local.BuiltInChannels.liveChannels,
+                                    movieCategories = emptyList(),
+                                    movies = emptyList(),
+                                    seriesCategories = emptyList(),
+                                    series = emptyList()
+                                )
+                            }
+                            SearchScreen(
+                                snapshot = guestSnapshot,
+                                query = uiState.searchQuery,
+                                activeFilter = uiState.searchFilter,
+                                onQueryChange = viewModel::updateSearchQuery,
+                                onFilterChange = viewModel::updateSearchFilter,
+                                onPlayLive = viewModel::playLiveChannel,
+                                onOpenMovie = viewModel::openMovieDetails,
+                                onOpenSeries = viewModel::openSeriesDetails,
+                                firstContentFocusRequester = contentFocusRequester,
+                                topNavFocusRequester = topNavFocusRequester
+                            )
+                        }
                         else -> Box(modifier = Modifier.fillMaxSize().padding(top = 100.dp)) {
                             EmptyStatePanel(
                                 icon = Icons.Filled.LiveTv,
                                 title = uiState.selectedTab.route.replace('_', ' ')
                                     .replaceFirstChar { it.uppercase() },
-                                subtitle = "No login is required to browse the app. Connect your Xtream Codes provider when you are ready to load live channels, movies, and shows.",
-                                actionLabel = "Connect Provider",
-                                onAction = viewModel::openConnectOverlay,
+                                subtitle = "No login is required to use Thop TV. Built-in Live TV is available now in Digital TV; connect an optional Xtream Codes provider anytime to load additional channels, movies, and shows.",
+                                actionLabel = "Open Digital TV",
+                                onAction = { viewModel.selectTab(TopNavTab.DIGITAL_TV) },
                                 actionFocusRequester = contentFocusRequester,
                                 upFocusRequester = topNavFocusRequester
                             )
@@ -307,33 +371,44 @@ private fun MyAndroidTvApp(
                 catalogState is CatalogUiState.Ready -> {
                     val snapshot = catalogState.snapshot
                     when (uiState.selectedTab) {
-                        TopNavTab.FOR_YOU -> HomeScreen(
-                            snapshot = snapshot,
-                            heroItems = uiState.heroItems,
-                            continueWatching = continueWatching,
-                            recentHistory = recentHistory,
-                            favorites = favorites,
-                            favoriteKeys = favoriteKeys,
-                            onPlayHero = viewModel::playHeroDirectly,
-                            onHeroInfo = viewModel::openHeroItem,
-                            onOpenMovie = viewModel::openMovieDetails,
-                            onOpenSeries = viewModel::openSeriesDetails,
-                            onPlayLive = viewModel::playLiveChannel,
-                            onOpenLibraryItem = viewModel::openLibraryItem,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onOpenSeriesChannel = viewModel::openSeriesChannel,
-                            precomputedChannelGroups = uiState.serialChannelGroups,
-                            precomputedTmkocSeries = uiState.tmkocSeries,
-                            precomputedSabLiveChannels = uiState.sabLiveChannels,
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester,
-                            isScreenActive = isAppInForeground &&
-                                uiState.activePlayback == null &&
-                                uiState.selectedMovie == null &&
-                                uiState.selectedSeries == null &&
-                                !uiState.showConnectOverlay &&
-                                !uiState.showUpdateDialog
-                        )
+                        TopNavTab.FOR_YOU -> {
+                            val homeHostContext = LocalContext.current
+                            HomeScreen(
+                                snapshot = snapshot,
+                                heroItems = uiState.heroItems,
+                                continueWatching = continueWatching,
+                                recentHistory = recentHistory,
+                                favorites = favorites,
+                                favoriteKeys = favoriteKeys,
+                                onPlayHero = viewModel::playHeroDirectly,
+                                onHeroInfo = viewModel::openHeroItem,
+                                onOpenMovie = viewModel::openMovieDetails,
+                                onOpenSeries = viewModel::openSeriesDetails,
+                                onPlayLive = viewModel::playLiveChannel,
+                                onOpenLibraryItem = viewModel::openLibraryItem,
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenSeriesChannel = viewModel::openSeriesChannel,
+                                precomputedChannelGroups = uiState.serialChannelGroups,
+                                precomputedTmkocSeries = uiState.tmkocSeries,
+                                precomputedSabLiveChannels = uiState.sabLiveChannels,
+                                firstContentFocusRequester = contentFocusRequester,
+                                topNavFocusRequester = topNavFocusRequester,
+                                isScreenActive = isAppInForeground &&
+                                    uiState.activePlayback == null &&
+                                    uiState.selectedMovie == null &&
+                                    uiState.selectedSeries == null &&
+                                    !uiState.showConnectOverlay &&
+                                    !uiState.showUpdateDialog,
+                                updateState = uiState.updateState,
+                                connectedGitHubRepo = uiState.connectedGitHubRepo,
+                                isUpdateConfigured = uiState.updateFeedUrl.isNotBlank(),
+                                onDownloadApk = { viewModel.downloadLatestApk(homeHostContext) },
+                                onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
+                                onOpenGitHubSettings = viewModel::openGitHubSettings,
+                                onCopyDownloadLink = viewModel::copyApkDownloadLink,
+                                onOpenDownloadLink = { url -> viewModel.openReleaseExternalUrl(url, homeHostContext) }
+                            )
+                        }
 
                         TopNavTab.DIGITAL_TV -> LiveTvScreen(
                             categories = snapshot.liveCategories,
@@ -717,6 +792,8 @@ private fun MyAndroidTvApp(
                     installPermissionHint = uiState.installPermissionHint,
                     onUpdateNow = { info -> viewModel.startUpdateNow(info, hostContext) },
                     onInstallReady = { ready -> viewModel.installReadyUpdate(ready, hostContext) },
+                    onCopyDownloadLink = viewModel::copyApkDownloadLink,
+                    onOpenDownloadLink = { url -> viewModel.openReleaseExternalUrl(url, hostContext) },
                     onDismiss = viewModel::dismissUpdateDialog
                 )
             }

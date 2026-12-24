@@ -1,0 +1,131 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.update.AppUpdateManager
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class GitHubUpdateManagerTest {
+
+    private fun createManager(): AppUpdateManager {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        return AppUpdateManager(context, OkHttpClient())
+    }
+
+    @Test
+    fun `normalizes github repo url and builds direct apk download link`() {
+        val manager = createManager()
+
+        assertEquals(
+            "https://api.github.com/repos/example-user/thop-tv/releases/latest",
+            manager.normalizeFeedUrl("https://github.com/example-user/thop-tv")
+        )
+        assertEquals(
+            "https://api.github.com/repos/example-user/thop-tv/releases/latest",
+            manager.normalizeFeedUrl("https://github.com/example-user/thop-tv.git/")
+        )
+        assertEquals(
+            "https://github.com/example-user/thop-tv/releases/latest/download/version.json",
+            manager.normalizeFeedUrl("https://github.com/example-user/thop-tv/releases/latest/download/version.json")
+        )
+        assertEquals(
+            "https://github.com/example-user/thop-tv/releases/latest/download/thop-tv-release.apk",
+            manager.buildDirectApkDownloadUrl("https://github.com/example-user/thop-tv")
+        )
+        assertEquals(
+            "https://github.com/example-user/thop-tv/releases/latest/download/thop-tv-release.apk",
+            manager.buildDirectApkDownloadUrl("https://api.github.com/repos/example-user/thop-tv/releases/latest")
+        )
+        assertEquals("", manager.normalizeFeedUrl("http://github.com/example-user/thop-tv"))
+    }
+
+    @Test
+    fun `parses github releases api json and prefers stable release apk`() {
+        val manager = createManager()
+        val payload = """
+            {
+              "tag_name": "v1.2.0",
+              "name": "Thop TV v1.2.0 (Build 3)",
+              "html_url": "https://github.com/example-user/thop-tv/releases/tag/v1.2.0",
+              "body": "Smoother Fire TV Stick scrolling.\nversionCode: 3",
+              "published_at": "2026-12-23T08:00:00Z",
+              "assets": [
+                {
+                  "name": "thop-tv-v1.2.0-release.apk",
+                  "size": 15000000,
+                  "browser_download_url": "https://github.com/example-user/thop-tv/releases/download/v1.2.0/thop-tv-v1.2.0-release.apk",
+                  "digest": "sha256:aaaa"
+                },
+                {
+                  "name": "thop-tv-release.apk",
+                  "size": 19293798,
+                  "browser_download_url": "https://github.com/example-user/thop-tv/releases/download/v1.2.0/thop-tv-release.apk",
+                  "digest": "sha256:deadbeef"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = manager.parseUpdateJson(payload)
+        assertNotNull(parsed)
+        assertEquals(3, parsed!!.versionCode)
+        assertEquals("1.2.0", parsed.versionName)
+        assertEquals("v1.2.0", parsed.tagName)
+        assertEquals("example-user/thop-tv", parsed.repoFullName)
+        assertEquals("https://github.com/example-user/thop-tv/releases/tag/v1.2.0", parsed.htmlUrl)
+        assertEquals(19293798L, parsed.fileSizeBytes)
+        assertEquals("18.4 MB", parsed.formattedFileSize)
+        assertEquals("2026-12-23", parsed.publishedAt)
+        assertEquals("deadbeef", parsed.sha256Hex)
+        assertTrue(parsed.releaseNotes.contains("Smoother Fire TV Stick scrolling"))
+        assertTrue(parsed.downloadUrl.endsWith("/thop-tv-release.apk"))
+        assertTrue(manager.isNewerUpdate(parsed))
+    }
+
+    @Test
+    fun `rejects non-https release asset urls private hosts and compares semantic versions`() {
+        val manager = createManager()
+        val insecure = """
+            {
+              "tag_name": "v2.0",
+              "assets": [
+                {
+                  "name": "thop-tv-release.apk",
+                  "browser_download_url": "http://example.com/thop-tv-release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        assertNull(manager.parseUpdateJson(insecure))
+
+        assertFalse(manager.isValidHttpsUrl("https://localhost/version.json"))
+        assertFalse(manager.isValidHttpsUrl("https://127.0.0.1/version.json"))
+        assertFalse(manager.isValidHttpsUrl("https://192.168.1.5/version.json"))
+        assertFalse(manager.isValidHttpsUrl("https://169.254.169.254/latest/meta-data"))
+        assertTrue(manager.isValidHttpsUrl("https://github.com/example-user/thop-tv"))
+        assertEquals("example-user/thop-tv", manager.extractGitHubRepoFullName("https://github.com/example-user/thop-tv"))
+        assertEquals("example-user/thop-tv", manager.extractGitHubRepoFullName("https://api.github.com/repos/example-user/thop-tv/releases/latest"))
+        assertNull(manager.extractGitHubRepoFullName("https://github.com/only-owner"))
+        assertEquals("", manager.normalizeFeedUrl("https://github.com/only-owner"))
+
+        assertEquals("0 KB".takeIf { false } ?: "", com.example.data.update.formatFileSize(0L))
+        assertEquals("512 KB", com.example.data.update.formatFileSize(512L * 1024L))
+        assertEquals("12.5 MB", com.example.data.update.formatFileSize((12.5 * 1024 * 1024).toLong()))
+
+        assertTrue(manager.compareVersionNames("1.1", "1.0") > 0)
+        assertTrue(manager.compareVersionNames("v2.0.0", "1.9.9") > 0)
+        assertEquals(0, manager.compareVersionNames("v1.0", "1.0.0"))
+        assertFalse(manager.compareVersionNames("0.9", "1.0") > 0)
+    }
+}

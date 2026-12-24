@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
@@ -69,8 +70,10 @@ import com.example.data.model.MovieItem
 import com.example.data.model.SeriesItem
 import com.example.data.repository.CatalogSnapshot
 import com.example.data.repository.XtreamRepository
+import com.example.data.update.UpdateCheckState
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MediaPosterCard
+import com.example.ui.components.ReleaseSummaryCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TvActionButton
 import com.example.ui.components.contentTypeIcon
@@ -114,7 +117,15 @@ fun HomeScreen(
     precomputedSabLiveChannels: List<LiveChannel>? = null,
     firstContentFocusRequester: FocusRequester? = null,
     topNavFocusRequester: FocusRequester? = null,
-    isScreenActive: Boolean = true
+    isScreenActive: Boolean = true,
+    updateState: UpdateCheckState = UpdateCheckState.NotConfigured,
+    connectedGitHubRepo: String = "",
+    isUpdateConfigured: Boolean = false,
+    onDownloadApk: () -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
+    onOpenGitHubSettings: () -> Unit = {},
+    onCopyDownloadLink: (String) -> Unit = {},
+    onOpenDownloadLink: (String) -> Unit = {}
 ) {
     var activeHeroIndex by remember(heroItems) { mutableIntStateOf(0) }
 
@@ -179,7 +190,9 @@ fun HomeScreen(
                         onPlayClick = { onPlayHero(hero) },
                         onInfoClick = { onHeroInfo(hero) },
                         playFocusRequester = firstContentFocusRequester,
-                        upFocusRequester = topNavFocusRequester
+                        upFocusRequester = topNavFocusRequester,
+                        showDownloadApkButton = updateState is UpdateCheckState.Available || updateState is UpdateCheckState.ReadyToInstall,
+                        onDownloadApkClick = onDownloadApk
                     )
                 }
             } else {
@@ -530,7 +543,24 @@ fun HomeScreen(
                     subtitle = stringResource(R.string.empty_category_body)
                 )
             }
+        }
+
+        item(key = "home_release_section", contentType = "release") {
+            Spacer(modifier = Modifier.height(24.dp))
+            Box(modifier = Modifier.padding(horizontal = 24.dp)) {
+                ReleaseSummaryCard(
+                    updateState = updateState,
+                    connectedGitHubRepo = connectedGitHubRepo,
+                    isConfigured = isUpdateConfigured,
+                    onDownloadApk = onDownloadApk,
+                    onCheckUpdates = onCheckUpdates,
+                    onOpenGitHubSettings = onOpenGitHubSettings,
+                    onCopyDownloadLink = onCopyDownloadLink,
+                    onOpenDownloadLink = onOpenDownloadLink,
+                    testTagPrefix = "home_release"
+                )
             }
+        }
         }
     }
 }
@@ -546,7 +576,9 @@ private fun HeroBannerSection(
     onPlayClick: () -> Unit,
     onInfoClick: () -> Unit,
     playFocusRequester: FocusRequester? = null,
-    upFocusRequester: FocusRequester? = null
+    upFocusRequester: FocusRequester? = null,
+    showDownloadApkButton: Boolean = false,
+    onDownloadApkClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val heroFilterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Low else FilterQuality.Medium
@@ -678,6 +710,18 @@ private fun HeroBannerSection(
                                     if (upFocusRequester != null) up = upFocusRequester
                                 },
                                 testTag = "hero_info_button"
+                            )
+                        }
+                        if (showDownloadApkButton) {
+                            TvActionButton(
+                                label = stringResource(R.string.update_download_apk_button),
+                                icon = Icons.Filled.Download,
+                                isPrimary = false,
+                                onClick = onDownloadApkClick,
+                                modifier = Modifier.focusProperties {
+                                    if (upFocusRequester != null) up = upFocusRequester
+                                },
+                                testTag = "home_hero_download_apk_button"
                             )
                         }
                     }

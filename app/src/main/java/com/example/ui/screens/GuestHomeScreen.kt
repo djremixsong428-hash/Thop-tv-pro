@@ -23,8 +23,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
@@ -51,10 +53,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.BuiltInChannels
+import com.example.data.model.LiveChannel
 import com.example.data.model.TopNavTab
+import com.example.data.update.UpdateCheckState
+import com.example.ui.components.MediaPosterCard
+import com.example.ui.components.ReleaseSummaryCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TvActionButton
 import com.example.ui.components.TvFocusableCard
+import com.example.ui.components.verifiedReleaseInfo
 import com.example.ui.theme.TvCrimson
 import com.example.ui.theme.TvCrimsonDark
 import com.example.ui.theme.TvObsidian
@@ -91,9 +99,18 @@ fun GuestHomeScreen(
     isStarshareConfigured: Boolean,
     isConnecting: Boolean = false,
     errorMessage: String? = null,
+    updateState: UpdateCheckState = UpdateCheckState.NotConfigured,
+    connectedGitHubRepo: String = "",
+    isUpdateConfigured: Boolean = false,
     onSelectTab: (TopNavTab) -> Unit,
+    onPlayLive: (LiveChannel, List<LiveChannel>) -> Unit = { _, _ -> },
     onConnectStarshare: () -> Unit,
     onOpenConnect: () -> Unit,
+    onDownloadApk: () -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
+    onOpenGitHubSettings: () -> Unit = {},
+    onCopyDownloadLink: (String) -> Unit = {},
+    onOpenDownloadLink: (String) -> Unit = {},
     firstContentFocusRequester: FocusRequester? = null,
     topNavFocusRequester: FocusRequester? = null
 ) {
@@ -204,24 +221,59 @@ fun GuestHomeScreen(
 
                     Spacer(modifier = Modifier.height(18.dp))
 
+                    val heroRelease = updateState.verifiedReleaseInfo()
+                    val heroApkLabel = when (updateState) {
+                        is UpdateCheckState.ReadyToInstall -> stringResource(R.string.update_install_now)
+                        is UpdateCheckState.Downloading -> "${updateState.progressPercent}%"
+                        is UpdateCheckState.Available -> "Download APK v${updateState.info.versionName}"
+                        else -> stringResource(R.string.update_download_apk_button)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvActionButton(
-                            label = when {
-                                isConnecting -> "Connecting…"
-                                isStarshareConfigured -> "Open Starshare"
-                                else -> "Add Starshare"
-                            },
-                            icon = Icons.Filled.PlayArrow,
+                            label = stringResource(R.string.nav_digital_tv),
+                            icon = Icons.Filled.LiveTv,
                             isPrimary = true,
-                            onClick = { if (!isConnecting) onConnectStarshare() },
+                            onClick = { onSelectTab(TopNavTab.DIGITAL_TV) },
                             modifier = Modifier
-                                .widthIn(min = 180.dp)
+                                .widthIn(min = 152.dp)
                                 .then(if (firstContentFocusRequester != null) Modifier.focusRequester(firstContentFocusRequester) else Modifier)
                                 .focusProperties {
                                     if (topNavFocusRequester != null) up = topNavFocusRequester
                                 },
-                            testTag = "guest_starshare_button"
+                            testTag = "guest_open_live_tv_button"
                         )
+                        TvActionButton(
+                            label = heroApkLabel,
+                            icon = if (updateState is UpdateCheckState.ReadyToInstall) {
+                                Icons.Filled.InstallMobile
+                            } else {
+                                Icons.Filled.Download
+                            },
+                            isPrimary = false,
+                            onClick = {
+                                if (heroRelease != null || updateState is UpdateCheckState.ReadyToInstall || isUpdateConfigured) {
+                                    onDownloadApk()
+                                } else {
+                                    onOpenGitHubSettings()
+                                }
+                            },
+                            modifier = Modifier.focusProperties {
+                                if (topNavFocusRequester != null) up = topNavFocusRequester
+                            },
+                            testTag = "home_download_apk_button"
+                        )
+                        if (isStarshareConfigured) {
+                            TvActionButton(
+                                label = if (isConnecting) "Connecting…" else "Open Starshare",
+                                icon = Icons.Filled.PlayArrow,
+                                isPrimary = false,
+                                onClick = { if (!isConnecting) onConnectStarshare() },
+                                modifier = Modifier.focusProperties {
+                                    if (topNavFocusRequester != null) up = topNavFocusRequester
+                                },
+                                testTag = "guest_starshare_button"
+                            )
+                        }
                         TvActionButton(
                             label = "Connect Provider",
                             icon = Icons.Filled.Settings,
@@ -232,18 +284,44 @@ fun GuestHomeScreen(
                             },
                             testTag = "guest_connect_button"
                         )
-                        TvActionButton(
-                            label = stringResource(R.string.nav_digital_tv),
-                            icon = Icons.Filled.LiveTv,
-                            isPrimary = false,
-                            onClick = { onSelectTab(TopNavTab.DIGITAL_TV) },
-                            modifier = Modifier.focusProperties {
-                                if (topNavFocusRequester != null) up = topNavFocusRequester
-                            },
-                            testTag = "guest_open_live_tv_button"
+                    }
+                }
+            }
+        }
+
+        if (BuiltInChannels.liveChannels.isNotEmpty()) {
+            item(key = "guest_builtin_live") {
+                Spacer(modifier = Modifier.height(6.dp))
+                SectionHeader(
+                    title = "Live TV • Ready Without Login",
+                    trailingText = "${BuiltInChannels.liveChannels.size} channel",
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(
+                        items = BuiltInChannels.liveChannels,
+                        key = { it.streamId },
+                        contentType = { "guest_live_card" }
+                    ) { channel ->
+                        MediaPosterCard(
+                            title = channel.name,
+                            subtitle = channel.categoryName,
+                            imageUrl = channel.iconUrl,
+                            badgeText = "LIVE",
+                            isLive = true,
+                            aspectRatio = 16f / 9f,
+                            cardWidth = 230.dp,
+                            fallbackIcon = Icons.Filled.LiveTv,
+                            testTag = "guest_live_channel_${channel.streamId}",
+                            onClick = { onPlayLive(channel, BuiltInChannels.liveChannels) }
                         )
                     }
                 }
+                Spacer(modifier = Modifier.height(18.dp))
             }
         }
 
@@ -305,6 +383,23 @@ fun GuestHomeScreen(
                         }
                     }
                 }
+            }
+        }
+
+        item(key = "guest_release_section") {
+            Spacer(modifier = Modifier.height(22.dp))
+            Box(modifier = Modifier.padding(horizontal = 24.dp)) {
+                ReleaseSummaryCard(
+                    updateState = updateState,
+                    connectedGitHubRepo = connectedGitHubRepo,
+                    isConfigured = isUpdateConfigured,
+                    onDownloadApk = onDownloadApk,
+                    onCheckUpdates = onCheckUpdates,
+                    onOpenGitHubSettings = onOpenGitHubSettings,
+                    onCopyDownloadLink = onCopyDownloadLink,
+                    onOpenDownloadLink = onOpenDownloadLink,
+                    testTagPrefix = "guest_release"
+                )
             }
         }
     }

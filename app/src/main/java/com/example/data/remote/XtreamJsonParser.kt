@@ -337,8 +337,14 @@ object XtreamJsonParser {
         val root = JSONObject(rawJson)
         val userInfo = root.optJSONObject("user_info")
             ?: throw IllegalStateException("Invalid Xtream response: missing account details.")
-        val auth = userInfo.optInt("auth", 0)
-        if (auth != 1) {
+        val rawAuth = userInfo.opt("auth")
+        val isAuthenticated = when (rawAuth) {
+            is Boolean -> rawAuth
+            is Number -> rawAuth.toInt() == 1
+            is String -> rawAuth.trim() == "1" || rawAuth.trim().equals("true", ignoreCase = true)
+            else -> false
+        }
+        if (!isAuthenticated) {
             val message = userInfo.optString("message").takeIf { it.isNotBlank() }
                 ?: "Authentication failed. Check your username and password."
             throw IllegalStateException(message)

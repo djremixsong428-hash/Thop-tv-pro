@@ -100,6 +100,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.ui.PlayerView
 import com.example.R
+import com.example.data.local.BuiltInChannels
 import com.example.data.local.DevicePerformanceProfile
 import com.example.data.model.ContentType
 import com.example.data.model.PlayableMedia
@@ -809,6 +810,8 @@ private fun buildFriendlyPlaybackError(
 ): String {
     val statusDetail = if (httpCode != null) "HTTP $httpCode" else error.errorCodeName
     return when {
+        (httpCode == 401 || httpCode == 403 || httpCode == 458) && BuiltInChannels.isBuiltIn(playable.id) ->
+            "This built-in 24×7 stream link was rejected by the server ($statusDetail — expired or IP-locked token). Provide a fresh M3U8 link or play TMKOC from your connected Xtream provider."
         httpCode == 401 || httpCode == 403 || httpCode == 458 ->
             "Provider blocked this stream ($statusDetail). Make sure your account is active and not already playing on another device."
         httpCode == 404 ->

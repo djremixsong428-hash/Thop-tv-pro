@@ -3,13 +3,14 @@ package com.example.data.remote
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.Query
 import retrofit2.http.Streaming
 import retrofit2.http.Url
 
 /**
  * Retrofit interface for Xtream Codes `/player_api.php` endpoints.
- * Uses dynamic @Url so each user's configured HTTPS server is supported cleanly.
+ * Uses dynamic @Url so each user's configured HTTP/HTTPS server is supported cleanly.
  */
 interface XtreamApiService {
 
@@ -17,7 +18,8 @@ interface XtreamApiService {
     suspend fun authenticate(
         @Url apiUrl: String,
         @Query("username") username: String,
-        @Query("password") password: String
+        @Query("password") password: String,
+        @Header("User-Agent") userAgent: String = "IPTVSmartersPlayer"
     ): Response<ResponseBody>
 
     @Streaming

@@ -98,7 +98,8 @@ data class TvAppUiState(
     val updateState: UpdateCheckState = UpdateCheckState.Idle,
     val showUpdateDialog: Boolean = false,
     val installPermissionHint: Boolean = false,
-    val updateFeedUrl: String = ""
+    val updateFeedUrl: String = "",
+    val connectedGitHubRepo: String = ""
 )
 
 class MainViewModel(
@@ -165,7 +166,8 @@ class MainViewModel(
             if (!isAppInForeground) return@launch
             val savedUrl = appPreferences?.updateFeedUrl?.first().orEmpty()
             val effectiveUrl = savedUrl.ifBlank { manager.defaultFeedUrlFromSecrets() }
-            _uiState.update { it.copy(updateFeedUrl = effectiveUrl) }
+            val repoName = manager.extractGitHubRepoFullName(effectiveUrl).orEmpty()
+            _uiState.update { it.copy(updateFeedUrl = effectiveUrl, connectedGitHubRepo = repoName) }
             if (effectiveUrl.isNotBlank()) {
                 checkForAppUpdates(manual = false)
             } else {
@@ -221,7 +223,12 @@ class MainViewModel(
                 val savedUrl = appPreferences?.updateFeedUrl?.first().orEmpty()
                 val effectiveUrl = savedUrl.ifBlank { manager.defaultFeedUrlFromSecrets() }
                 if (effectiveUrl.isNotBlank()) {
-                    _uiState.update { it.copy(updateFeedUrl = effectiveUrl) }
+                    _uiState.update {
+                        it.copy(
+                            updateFeedUrl = effectiveUrl,
+                            connectedGitHubRepo = manager.extractGitHubRepoFullName(effectiveUrl).orEmpty()
+                        )
+                    }
                     checkForAppUpdates(manual = false)
                 }
             }
@@ -240,30 +247,160 @@ class MainViewModel(
 
     fun saveUpdateFeedUrlAndCheck(url: String) {
         val manager = appUpdateManager ?: return
-        val clean = url.trim()
+        val rawClean = url.trim()
         viewModelScope.launch {
-            if (clean.isNotEmpty() && !manager.isValidHttpsUrl(clean)) {
+            if (rawClean.isNotEmpty() && !manager.isValidHttpsUrl(rawClean)) {
                 _uiState.update {
                     it.copy(
-                        updateState = UpdateCheckState.Error("Please enter a valid HTTPS URL (e.g., https://example.com/version.json).")
+                        updateState = UpdateCheckState.Error("Please enter a valid public HTTPS GitHub repo URL (https://github.com/OWNER/REPO) or version.json link.")
                     )
                 }
                 return@launch
             }
-            appPreferences?.setUpdateFeedUrl(clean)
-            _uiState.update { it.copy(updateFeedUrl = clean) }
-            if (clean.isBlank()) {
+            val normalized = if (rawClean.isEmpty()) "" else manager.normalizeFeedUrl(rawClean)
+            if (rawClean.isNotEmpty() && normalized.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        updateState = UpdateCheckState.Error("Enter a complete GitHub repository URL including owner and repo name (e.g., https://github.com/OWNER/REPO).")
+                    )
+                }
+                return@launch
+            }
+            appPreferences?.setUpdateFeedUrl(normalized)
+            val repoName = manager.extractGitHubRepoFullName(normalized).orEmpty()
+            _uiState.update {
+                it.copy(
+                    updateFeedUrl = normalized,
+                    connectedGitHubRepo = repoName
+                )
+            }
+            if (normalized.isBlank()) {
                 val fallback = manager.defaultFeedUrlFromSecrets()
                 _uiState.update {
                     it.copy(
                         updateFeedUrl = fallback,
+                        connectedGitHubRepo = manager.extractGitHubRepoFullName(fallback).orEmpty(),
                         updateState = if (fallback.isBlank()) UpdateCheckState.NotConfigured else UpdateCheckState.Idle,
-                        statusBannerMessage = "Update URL cleared."
+                        statusBannerMessage = "GitHub repository disconnected."
                     )
                 }
                 if (fallback.isNotBlank()) checkForAppUpdates(manual = true)
             } else {
                 checkForAppUpdates(manual = true)
+            }
+        }
+    }
+
+    fun disconnectGitHubRepo() {
+        saveUpdateFeedUrlAndCheck("")
+    }
+
+    fun openReleaseExternalUrl(url: String, hostContext: Context? = null) {
+        val manager = appUpdateManager ?: return
+        val opened = if (hostContext != null) {
+            manager.openExternalUpdateUrl(url, hostContext)
+        } else {
+            manager.openExternalUpdateUrl(url)
+        }
+        if (!opened) {
+            _uiState.update {
+                it.copy(statusBannerMessage = "No browser found to open this HTTPS link on this device.")
+            }
+        }
+    }
+
+    fun copyApkDownloadLink(url: String) {
+        val manager = appUpdateManager ?: return
+        val copied = manager.copyUrlToClipboard(url, "Thop TV APK Download Link")
+        _uiState.update {
+            it.copy(
+                statusBannerMessage = if (copied) {
+                    "Verified APK download link copied to clipboard."
+                } else {
+                    "Could not copy link. Only verified HTTPS links can be copied."
+                }
+            )
+        }
+    }
+
+    fun openGitHubSettings() {
+        selectTab(TopNavTab.SETTINGS)
+    }
+
+    fun downloadLatestApk(hostContext: Context? = null) {
+        val manager = appUpdateManager ?: return
+        when (val current = _uiState.value.updateState) {
+            is UpdateCheckState.ReadyToInstall -> {
+                _uiState.update { it.copy(showUpdateDialog = true) }
+                installReadyUpdate(current, hostContext)
+            }
+            is UpdateCheckState.Available -> {
+                _uiState.update { it.copy(showUpdateDialog = true) }
+                startUpdateNow(current.info, hostContext)
+            }
+            is UpdateCheckState.UpToDate -> {
+                val release = current.latestRelease
+                if (release != null && manager.isValidHttpsUrl(release.downloadUrl)) {
+                    _uiState.update { it.copy(showUpdateDialog = true) }
+                    startUpdateNow(release, hostContext)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            statusBannerMessage = "No verified APK download asset is available from the connected release yet."
+                        )
+                    }
+                }
+            }
+            is UpdateCheckState.Downloading -> {
+                _uiState.update { it.copy(showUpdateDialog = true) }
+            }
+            else -> {
+                viewModelScope.launch {
+                    val configuredUrl = _uiState.value.updateFeedUrl.ifBlank {
+                        appPreferences?.updateFeedUrl?.first().orEmpty()
+                            .ifBlank { manager.defaultFeedUrlFromSecrets() }
+                    }
+                    if (configuredUrl.isBlank()) {
+                        _uiState.update {
+                            it.copy(
+                                updateState = UpdateCheckState.NotConfigured,
+                                statusBannerMessage = "Connect your GitHub repository in Settings → GitHub Integration to download real Release APKs."
+                            )
+                        }
+                        return@launch
+                    }
+                    _uiState.update {
+                        it.copy(
+                            updateFeedUrl = configuredUrl,
+                            connectedGitHubRepo = manager.extractGitHubRepoFullName(configuredUrl).orEmpty(),
+                            updateState = UpdateCheckState.Checking,
+                            installPermissionHint = false
+                        )
+                    }
+                    val result = manager.checkForUpdate(configuredUrl)
+                    _uiState.update { it.copy(updateState = result) }
+                    when (result) {
+                        is UpdateCheckState.Available -> {
+                            _uiState.update { it.copy(showUpdateDialog = true) }
+                            startUpdateNow(result.info, hostContext)
+                        }
+                        is UpdateCheckState.UpToDate -> {
+                            val release = result.latestRelease
+                            if (release != null && manager.isValidHttpsUrl(release.downloadUrl)) {
+                                _uiState.update { it.copy(showUpdateDialog = true) }
+                                startUpdateNow(release, hostContext)
+                            } else {
+                                _uiState.update {
+                                    it.copy(statusBannerMessage = "No verified APK asset was returned by the latest release.")
+                                }
+                            }
+                        }
+                        is UpdateCheckState.Error -> {
+                            _uiState.update { it.copy(statusBannerMessage = result.message) }
+                        }
+                        else -> Unit
+                    }
+                }
             }
         }
     }
@@ -346,14 +483,21 @@ class MainViewModel(
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    updateState = UpdateCheckState.Downloading(info, 0),
+                    updateState = UpdateCheckState.Downloading(info, 0, 0L, info.fileSizeBytes),
                     installPermissionHint = false
                 )
             }
-            manager.downloadAndVerifyApk(info) { percent ->
+            manager.downloadAndVerifyApk(info) { percent, downloadedBytes, totalBytes ->
                 _uiState.update { state ->
                     if (state.updateState is UpdateCheckState.Downloading) {
-                        state.copy(updateState = UpdateCheckState.Downloading(info, percent))
+                        state.copy(
+                            updateState = UpdateCheckState.Downloading(
+                                info = info,
+                                progressPercent = percent,
+                                downloadedBytes = downloadedBytes,
+                                totalBytes = totalBytes
+                            )
+                        )
                     } else state
                 }
             }.onSuccess { apkFile ->

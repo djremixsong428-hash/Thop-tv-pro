@@ -102,16 +102,37 @@
     <string name="error_playback_body">This stream could not be played. Try switching live stream format (HLS/TS) in Settings or verify your provider connection.</string>
     <string name="status_syncing_latest">Syncing latest…</string>
 
-    <!-- App Updates -->
-    <string name="settings_updates_section">App Updates</string>
+    <!-- App Updates & GitHub Integration -->
+    <string name="settings_updates_section">GitHub Integration &amp; Releases</string>
+    <string name="github_connected_badge">Connected</string>
+    <string name="github_not_connected_badge">Not Connected</string>
+    <string name="github_connect_repo_button">Connect Repo</string>
+    <string name="github_disconnect_button">Disconnect</string>
+    <string name="github_open_repo_button">Open on GitHub</string>
+    <string name="github_sync_info_title">Source-Code Sync</string>
+    <string name="github_sync_info_body">No GitHub token is ever stored in this app or APK. Use the confirmed GitHub sync panel in AI Studio to push source-code changes securely; GitHub Actions automatically builds and publishes your Release APK.</string>
+    <string name="release_section_title">Latest Release</string>
+    <string name="release_version_label">Version</string>
+    <string name="release_file_size_label">File Size</string>
+    <string name="release_date_label">Release Date</string>
+    <string name="release_link_label">APK Download Link</string>
+    <string name="release_copy_link_button">Copy Link</string>
+    <string name="release_open_browser_button">Open Link</string>
+    <string name="release_sha_verified">SHA-256 Verified</string>
+    <string name="release_not_connected_body">Connect your public GitHub repository in Settings to show real release versions, file size, release date, and verified APK download links.</string>
+    <string name="release_no_asset_body">No verified Release APK is published yet. Publish a Release on GitHub to enable downloads.</string>
     <string name="update_available_title">Update Available</string>
-    <string name="update_now">Update Now</string>
+    <string name="update_now">Download APK</string>
     <string name="update_later">Later</string>
     <string name="update_install_now">Install Update</string>
-    <string name="update_check_button">Check for Updates</string>
-    <string name="update_save_url_button">Save URL</string>
-    <string name="update_url_label">HTTPS Update Feed URL</string>
-    <string name="update_url_hint">https://example.com/version.json</string>
+    <string name="update_check_button">Check Updates</string>
+    <string name="update_download_apk_button">Download APK</string>
+    <string name="update_configure_github_button">Connect GitHub</string>
+    <string name="update_save_url_button">Connect Repo</string>
+    <string name="update_url_label">GitHub Repo URL or Update JSON (HTTPS)</string>
+    <string name="update_url_hint">https://github.com/OWNER/REPO</string>
+    <string name="update_latest_version_label">Latest Version</string>
+    <string name="update_message_label">Release Notes</string>
     <string name="update_data_safe_note">Your favorites, history, login, and settings will stay unchanged.</string>
     <string name="update_channel_name">App Updates</string>
     <string name="update_channel_desc">Alerts when a newer version of Thop TV is available.</string>

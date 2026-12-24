@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -39,19 +40,47 @@ data class AppUpdateInfo(
     val publishedAt: String,
     val downloadUrl: String,
     val sha256Hex: String,
-    val isMandatory: Boolean
+    val isMandatory: Boolean,
+    val fileSizeBytes: Long = 0L,
+    val tagName: String = "",
+    val htmlUrl: String = "",
+    val repoFullName: String = ""
 ) {
     val isDirectApk: Boolean
         get() = downloadUrl.substringBefore('?').substringBefore('#').endsWith(".apk", ignoreCase = true)
+
+    val formattedFileSize: String
+        get() = formatFileSize(fileSizeBytes)
+}
+
+fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val kb = 1024.0
+    val mb = kb * 1024.0
+    val gb = mb * 1024.0
+    return when {
+        bytes >= gb -> String.format(java.util.Locale.US, "%.2f GB", bytes / gb)
+        bytes >= mb -> String.format(java.util.Locale.US, "%.1f MB", bytes / mb)
+        bytes >= kb -> String.format(java.util.Locale.US, "%.0f KB", bytes / kb)
+        else -> "$bytes B"
+    }
 }
 
 sealed interface UpdateCheckState {
     data object Idle : UpdateCheckState
     data object NotConfigured : UpdateCheckState
     data object Checking : UpdateCheckState
-    data class UpToDate(val currentVersionName: String) : UpdateCheckState
+    data class UpToDate(
+        val currentVersionName: String,
+        val latestRelease: AppUpdateInfo? = null
+    ) : UpdateCheckState
     data class Available(val info: AppUpdateInfo) : UpdateCheckState
-    data class Downloading(val info: AppUpdateInfo, val progressPercent: Int) : UpdateCheckState
+    data class Downloading(
+        val info: AppUpdateInfo,
+        val progressPercent: Int,
+        val downloadedBytes: Long = 0L,
+        val totalBytes: Long = 0L
+    ) : UpdateCheckState
     data class ReadyToInstall(val info: AppUpdateInfo, val apkFile: File) : UpdateCheckState
     data class Error(val message: String, val info: AppUpdateInfo? = null) : UpdateCheckState
 }
@@ -76,26 +105,118 @@ class AppUpdateManager(
         val trimmed = raw.trim()
         if (!trimmed.startsWith("https://", ignoreCase = true)) return false
         val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
-        return uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        if (host.isBlank()) return false
+        if (isDisallowedHost(host)) return false
+        return true
+    }
+
+    private fun isDisallowedHost(host: String): Boolean {
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0") return true
+        if (host.endsWith(".local") || host.endsWith(".internal")) return true
+        if (host.startsWith("169.254.") || host.startsWith("10.") || host.startsWith("192.168.")) return true
+        val ipv4Match = IPV4_REGEX.matchEntire(host)
+        if (ipv4Match != null) {
+            val first = ipv4Match.groupValues[1].toIntOrNull() ?: return true
+            val second = ipv4Match.groupValues[2].toIntOrNull() ?: return true
+            if (first == 127 || first == 0 || first == 10) return true
+            if (first == 172 && second in 16..31) return true
+            if (first == 192 && second == 168) return true
+            if (first == 169 && second == 254) return true
+        }
+        return false
+    }
+
+    fun extractGitHubRepoFullName(raw: String): String? {
+        val trimmed = raw.trim().trimEnd('/')
+        if (!isValidHttpsUrl(trimmed)) return null
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase().orEmpty()
+        val segments = uri.pathSegments.filter { it.isNotBlank() }
+        val (owner, repo) = when {
+            (host == "github.com" || host == "www.github.com") && segments.size >= 2 -> {
+                segments[0] to segments[1].removeSuffix(".git")
+            }
+            host == "api.github.com" && segments.size >= 3 && segments[0] == "repos" -> {
+                segments[1] to segments[2].removeSuffix(".git")
+            }
+            else -> return null
+        }
+        return if (GITHUB_OWNER_REGEX.matches(owner) && GITHUB_REPO_REGEX.matches(repo)) {
+            "$owner/$repo"
+        } else {
+            null
+        }
+    }
+
+    fun buildGitHubRepoWebUrl(feedUrl: String): String? {
+        val fullName = extractGitHubRepoFullName(feedUrl) ?: return null
+        return "https://github.com/$fullName"
+    }
+
+    fun normalizeFeedUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty() || !isValidHttpsUrl(trimmed)) return ""
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return trimmed
+        val host = uri.host?.lowercase().orEmpty()
+        if (host == "github.com" || host == "www.github.com") {
+            val segments = uri.pathSegments.filter { it.isNotBlank() }
+            if (segments.size >= 2) {
+                val owner = segments[0]
+                val repo = segments[1].removeSuffix(".git")
+                // Keep direct /releases/latest/download/*.json asset URLs untouched
+                val isDownloadAsset = segments.contains("download") && trimmed.endsWith(".json", ignoreCase = true)
+                if (!isDownloadAsset) {
+                    if (!GITHUB_OWNER_REGEX.matches(owner) || !GITHUB_REPO_REGEX.matches(repo)) {
+                        return ""
+                    }
+                    return "https://api.github.com/repos/$owner/$repo/releases/latest"
+                }
+            } else {
+                return ""
+            }
+        }
+        return trimmed
+    }
+
+    fun buildDirectApkDownloadUrl(feedUrl: String): String? {
+        val fullName = extractGitHubRepoFullName(feedUrl) ?: return null
+        return "https://github.com/$fullName/releases/latest/download/$DEFAULT_RELEASE_APK_ASSET"
     }
 
     suspend fun checkForUpdate(feedUrl: String): UpdateCheckState = withContext(Dispatchers.IO) {
-        val cleanUrl = feedUrl.trim()
-        if (cleanUrl.isEmpty()) return@withContext UpdateCheckState.NotConfigured
-        if (!isValidHttpsUrl(cleanUrl)) {
-            return@withContext UpdateCheckState.Error("Update feed URL must use a valid HTTPS address.")
+        val cleanUrl = normalizeFeedUrl(feedUrl)
+        if (feedUrl.trim().isEmpty()) return@withContext UpdateCheckState.NotConfigured
+        if (cleanUrl.isEmpty() || !isValidHttpsUrl(cleanUrl)) {
+            return@withContext UpdateCheckState.Error("Update URL must be a valid HTTPS GitHub repo link (https://github.com/OWNER/REPO) or version.json URL.")
         }
 
+        val repoFullName = extractGitHubRepoFullName(cleanUrl).orEmpty()
         try {
+            val isGitHubApi = cleanUrl.startsWith("https://api.github.com/", ignoreCase = true)
             val request = Request.Builder()
                 .url(cleanUrl)
-                .header("Accept", "application/json")
+                .header(
+                    "Accept",
+                    if (isGitHubApi) "application/vnd.github+json" else "application/json"
+                )
+                .header("User-Agent", "ThopTV-Android-Updater/${BuildConfig.VERSION_NAME}")
                 .header("Cache-Control", "no-cache")
                 .build()
 
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext UpdateCheckState.Error("Update server returned HTTP ${response.code}.")
+                    val hint = when (response.code) {
+                        404 -> if (isGitHubApi) {
+                            verifyGitHubRepoExistsMessage(repoFullName)
+                        } else {
+                            "Update file not found (HTTP 404)."
+                        }
+                        403 -> if (isGitHubApi) "GitHub API rate limit reached or repository is private. Try again later or use a public release." else "Access denied (HTTP 403)."
+                        else -> "Update server returned HTTP ${response.code}."
+                    }
+                    return@withContext UpdateCheckState.Error(hint)
                 }
                 val body = response.body ?: return@withContext UpdateCheckState.Error("Empty response from update server.")
                 if (body.contentLength() > MAX_JSON_BYTES) {
@@ -105,25 +226,57 @@ class AppUpdateManager(
                 if (rawJson.length > MAX_JSON_BYTES) {
                     return@withContext UpdateCheckState.Error("Update manifest is too large.")
                 }
-                val parsed = parseUpdateJson(rawJson)
-                    ?: return@withContext UpdateCheckState.Error("Invalid update JSON format or non-HTTPS download URL.")
+                val parsed = parseUpdateJson(rawJson, repoFullName)
+                    ?: return@withContext UpdateCheckState.Error(
+                        if (isGitHubApi) "Latest GitHub Release has no HTTPS .apk file attached yet."
+                        else "Invalid update JSON format or non-HTTPS download URL."
+                    )
 
-                if (parsed.versionCode > BuildConfig.VERSION_CODE) {
+                if (isNewerUpdate(parsed)) {
                     UpdateCheckState.Available(parsed)
                 } else {
-                    UpdateCheckState.UpToDate(BuildConfig.VERSION_NAME)
+                    UpdateCheckState.UpToDate(BuildConfig.VERSION_NAME, latestRelease = parsed)
                 }
             }
-        } catch (e: IOException) {
-            UpdateCheckState.Error("Could not reach update server. Check your internet connection.")
+        } catch (_: IOException) {
+            UpdateCheckState.Error("Could not reach GitHub/update server. Check your internet connection.")
         } catch (_: Throwable) {
             UpdateCheckState.Error("Unable to check for updates right now.")
         }
     }
 
+    private fun verifyGitHubRepoExistsMessage(repoFullName: String): String {
+        if (repoFullName.isBlank()) {
+            return "No published GitHub Release found yet. Publish a Release APK first."
+        }
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://api.github.com/repos/$repoFullName")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "ThopTV-Android-Updater/${BuildConfig.VERSION_NAME}")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    "Connected to $repoFullName, but no Release APK is published yet. Run the Release APK workflow to publish v1.0+."
+                } else if (resp.code == 404) {
+                    "GitHub repository '$repoFullName' was not found or is private."
+                } else {
+                    "No published GitHub Release found for $repoFullName yet."
+                }
+            }
+        }.getOrDefault("No published GitHub Release found yet. Publish a Release APK first.")
+    }
+
+    internal fun isNewerUpdate(info: AppUpdateInfo): Boolean {
+        if (info.versionCode > 0) {
+            return info.versionCode > BuildConfig.VERSION_CODE
+        }
+        return compareVersionNames(info.versionName, BuildConfig.VERSION_NAME) > 0
+    }
+
     suspend fun downloadAndVerifyApk(
         info: AppUpdateInfo,
-        onProgress: (Int) -> Unit
+        onProgress: (progressPercent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         if (!isValidHttpsUrl(info.downloadUrl)) {
             return@withContext Result.failure(IllegalArgumentException("Only HTTPS APK downloads are allowed."))
@@ -141,28 +294,39 @@ class AppUpdateManager(
                 IOException("Not enough free storage on this device to download the update. Free up at least 80 MB and try again.")
             )
         }
-        val targetFile = File(updatesDir, "thop-tv-update-v${info.versionCode}.apk")
-        val tempFile = File(updatesDir, "thop-tv-update-v${info.versionCode}.apk.part")
+        val safeVersionKey = info.versionName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
+        val targetFile = File(updatesDir, "thop-tv-update-${safeVersionKey}-c${info.versionCode}.apk")
+        val tempFile = File(updatesDir, "${targetFile.name}.part")
 
         runCatching {
             val request = Request.Builder()
                 .url(info.downloadUrl)
                 .header("Accept", "application/vnd.android.package-archive,application/octet-stream,*/*")
+                .header("User-Agent", "ThopTV-Android-Updater/${BuildConfig.VERSION_NAME}")
                 .build()
 
             val digest = MessageDigest.getInstance("SHA-256")
+            var finalTotalBytes = info.fileSizeBytes
+            var downloadedBytes = 0L
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IOException("Download failed (HTTP ${response.code}).")
+                    val hint = when (response.code) {
+                        404 -> "APK file is not available yet (HTTP 404). Publish a Release APK on GitHub first."
+                        403 -> "Download blocked (HTTP 403). Make sure the GitHub Release is public."
+                        else -> "Download failed (HTTP ${response.code})."
+                    }
+                    throw IOException(hint)
                 }
                 val body = response.body ?: throw IOException("Empty APK download response.")
-                val totalBytes = body.contentLength()
+                val contentLength = body.contentLength()
+                val totalBytes = if (contentLength > 0L) contentLength else info.fileSizeBytes
+                finalTotalBytes = totalBytes
                 if (totalBytes > MAX_APK_BYTES) {
                     throw IOException("Update file exceeds maximum allowed size.")
                 }
 
-                var downloadedBytes = 0L
                 var lastReportedPercent = -1
+                var lastReportedTimeMs = 0L
                 val buffer = ByteArray(16 * 1024)
 
                 body.byteStream().use { input ->
@@ -176,12 +340,17 @@ class AppUpdateManager(
                             }
                             output.write(buffer, 0, read)
                             digest.update(buffer, 0, read)
+                            val nowMs = System.currentTimeMillis()
                             if (totalBytes > 0L) {
                                 val pct = ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                if (pct != lastReportedPercent) {
+                                if (pct != lastReportedPercent && (nowMs - lastReportedTimeMs >= 100L || pct == 100)) {
                                     lastReportedPercent = pct
-                                    onProgress(pct)
+                                    lastReportedTimeMs = nowMs
+                                    onProgress(pct, downloadedBytes, totalBytes)
                                 }
+                            } else if (nowMs - lastReportedTimeMs >= 250L) {
+                                lastReportedTimeMs = nowMs
+                                onProgress(0, downloadedBytes, 0L)
                             }
                         }
                     }
@@ -209,7 +378,7 @@ class AppUpdateManager(
                 throw IOException(validationError)
             }
 
-            onProgress(100)
+            onProgress(100, downloadedBytes, maxOf(finalTotalBytes, downloadedBytes))
             targetFile
         }.onFailure {
             runCatching { tempFile.delete() }
@@ -376,6 +545,15 @@ class AppUpdateManager(
         return runCatching { launcher.startActivity(silkIntent); true }.getOrDefault(false)
     }
 
+    fun copyUrlToClipboard(url: String, label: String = "APK Download Link"): Boolean {
+        if (!isValidHttpsUrl(url)) return false
+        return runCatching {
+            val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+            clipboard.setPrimaryClip(ClipData.newPlainText(label, url))
+            true
+        }.getOrDefault(false)
+    }
+
     fun postUpdateNotification(info: AppUpdateInfo) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -389,6 +567,7 @@ class AppUpdateManager(
 
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_UPDATE_DIALOG, true)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -397,14 +576,18 @@ class AppUpdateManager(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val metaParts = buildList {
+            if (info.formattedFileSize.isNotBlank()) add(info.formattedFileSize)
+            if (info.publishedAt.isNotBlank()) add(info.publishedAt)
+        }
+        val summaryPrefix = if (metaParts.isNotEmpty()) "${metaParts.joinToString(" • ")} — " else ""
+        val contentText = summaryPrefix + info.releaseNotes.ifBlank { "Tap to view details and download APK." }
+
         val notification = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_thop)
             .setContentTitle("${context.getString(R.string.app_name)} v${info.versionName} Available")
-            .setContentText(info.releaseNotes.ifBlank { "Tap to view update details and install safely." })
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .bigText(info.releaseNotes.ifBlank { "A newer version of Thop TV is ready to install." })
-            )
+            .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
@@ -429,8 +612,12 @@ class AppUpdateManager(
         }
     }
 
-    private fun parseUpdateJson(rawJson: String): AppUpdateInfo? = runCatching {
+    internal fun parseUpdateJson(rawJson: String, repoFullName: String = ""): AppUpdateInfo? = runCatching {
         val obj = JSONObject(rawJson)
+        // Native GitHub Releases API payload detection (no custom manifest required)
+        if (obj.has("tag_name") && obj.has("assets")) {
+            return@runCatching parseGitHubReleaseJson(obj, repoFullName)
+        }
         val versionCode = obj.optInt("versionCode", obj.optInt("version_code", 0))
         val versionName = obj.optString("versionName", "")
             .ifBlank { obj.optString("version_name", "") }
@@ -445,6 +632,11 @@ class AppUpdateManager(
             return null
         }
 
+        val sizeBytes = obj.optLong("fileSizeBytes", obj.optLong("sizeBytes", obj.optLong("fileSize", 0L)))
+            .coerceAtLeast(0L)
+        val rawHtmlUrl = obj.optString("releasePageUrl", obj.optString("htmlUrl", "")).trim()
+        val safeHtmlUrl = if (isValidHttpsUrl(rawHtmlUrl)) rawHtmlUrl else ""
+
         AppUpdateInfo(
             versionCode = versionCode,
             versionName = versionName,
@@ -453,19 +645,103 @@ class AppUpdateManager(
                 .ifBlank { obj.optString("release_notes", "") }
                 .ifBlank { obj.optString("updateMessage", "") }
                 .trim(),
-            publishedAt = obj.optString("publishedAt", obj.optString("published_at", "")).trim(),
+            publishedAt = obj.optString("publishedAt", obj.optString("published_at", "")).take(10).trim(),
             downloadUrl = downloadUrl,
             sha256Hex = obj.optString("sha256", obj.optString("sha256Hex", "")).trim(),
-            isMandatory = obj.optBoolean("forceUpdate", obj.optBoolean("mandatory", false))
+            isMandatory = obj.optBoolean("forceUpdate", obj.optBoolean("mandatory", false)),
+            fileSizeBytes = sizeBytes,
+            tagName = obj.optString("tagName", "v$versionName").trim(),
+            htmlUrl = safeHtmlUrl,
+            repoFullName = repoFullName.ifBlank { extractGitHubRepoFullName(downloadUrl).orEmpty() }
         )
     }.getOrNull()
 
-    private companion object {
-        const val APK_MIME_TYPE = "application/vnd.android.package-archive"
-        const val UPDATE_CHANNEL_ID = "thop_tv_updates"
-        const val UPDATE_NOTIFICATION_ID = 4041
-        const val MAX_JSON_BYTES = 128 * 1024L
-        const val MAX_APK_BYTES = 150L * 1024L * 1024L
-        const val MIN_FREE_STORAGE_BYTES = 80L * 1024L * 1024L
+    private fun parseGitHubReleaseJson(obj: JSONObject, repoFullName: String): AppUpdateInfo? {
+        val rawTag = obj.optString("tag_name", "").trim()
+        val versionName = rawTag.removePrefix("v").removePrefix("V").trim()
+        if (versionName.isEmpty()) return null
+
+        val assets = obj.optJSONArray("assets") ?: return null
+        var bestApkUrl = ""
+        var bestSha256 = ""
+        var bestSizeBytes = 0L
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val name = asset.optString("name", "")
+            val url = asset.optString("browser_download_url", "").trim()
+            if (!name.endsWith(".apk", ignoreCase = true) || !isValidHttpsUrl(url)) continue
+            val rawDigest = asset.optString("digest", "").trim()
+            val sha = if (rawDigest.startsWith("sha256:", ignoreCase = true)) {
+                rawDigest.substringAfter(':').trim()
+            } else ""
+            val sizeBytes = asset.optLong("size", 0L).coerceAtLeast(0L)
+            if (name.equals(DEFAULT_RELEASE_APK_ASSET, ignoreCase = true)) {
+                bestApkUrl = url
+                bestSha256 = sha
+                bestSizeBytes = sizeBytes
+                break
+            }
+            if (bestApkUrl.isEmpty() || name.contains("release", ignoreCase = true)) {
+                bestApkUrl = url
+                bestSha256 = sha
+                bestSizeBytes = sizeBytes
+            }
+        }
+        if (bestApkUrl.isEmpty()) return null
+
+        val body = obj.optString("body", "").trim()
+        val codeFromBody = VERSION_CODE_REGEX.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val publishedDate = obj.optString("published_at", "").take(10)
+        val rawHtmlUrl = obj.optString("html_url", "").trim()
+        val safeHtmlUrl = if (isValidHttpsUrl(rawHtmlUrl)) rawHtmlUrl else ""
+
+        return AppUpdateInfo(
+            versionCode = codeFromBody,
+            versionName = versionName,
+            title = obj.optString("name", "Thop TV v$versionName").ifBlank { "Thop TV v$versionName" }.trim(),
+            releaseNotes = body.take(MAX_RELEASE_NOTES_CHARS),
+            publishedAt = publishedDate,
+            downloadUrl = bestApkUrl,
+            sha256Hex = bestSha256,
+            isMandatory = false,
+            fileSizeBytes = bestSizeBytes,
+            tagName = rawTag,
+            htmlUrl = safeHtmlUrl,
+            repoFullName = repoFullName.ifBlank { extractGitHubRepoFullName(bestApkUrl).orEmpty() }
+        )
+    }
+
+    internal fun compareVersionNames(candidate: String, current: String): Int {
+        val left = candidate.removePrefix("v").removePrefix("V")
+            .substringBefore('-')
+            .split('.')
+            .map { it.toIntOrNull() ?: 0 }
+        val right = current.removePrefix("v").removePrefix("V")
+            .substringBefore('-')
+            .split('.')
+            .map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(left.size, right.size)
+        for (i in 0 until maxLen) {
+            val l = left.getOrElse(i) { 0 }
+            val r = right.getOrElse(i) { 0 }
+            if (l != r) return l.compareTo(r)
+        }
+        return 0
+    }
+
+    companion object {
+        const val EXTRA_OPEN_UPDATE_DIALOG = "extra_open_update_dialog"
+        private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+        private const val DEFAULT_RELEASE_APK_ASSET = "thop-tv-release.apk"
+        private const val UPDATE_CHANNEL_ID = "thop_tv_updates"
+        private const val UPDATE_NOTIFICATION_ID = 4041
+        private const val MAX_JSON_BYTES = 128 * 1024L
+        private const val MAX_APK_BYTES = 150L * 1024L * 1024L
+        private const val MIN_FREE_STORAGE_BYTES = 80L * 1024L * 1024L
+        private const val MAX_RELEASE_NOTES_CHARS = 1200
+        private val VERSION_CODE_REGEX = Regex("versionCode[`\\s:=]+(\\d+)", RegexOption.IGNORE_CASE)
+        private val GITHUB_OWNER_REGEX = Regex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+        private val GITHUB_REPO_REGEX = Regex("^[A-Za-z0-9._-]{1,100}$")
+        private val IPV4_REGEX = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
     }
 }

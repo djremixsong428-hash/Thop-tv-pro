@@ -100,7 +100,8 @@ class XtreamRepository(
 
     suspend fun authenticateAndSave(credentials: XtreamCredentials): Result<AccountInfo> =
         withContext(Dispatchers.IO) {
-            val normalizedUrl = XtreamUrlBuilder.validateAndNormalizeUrl(credentials.serverUrl)
+            val rawServer = credentials.serverUrl.trim()
+            val normalizedUrl = XtreamUrlBuilder.validateAndNormalizeUrl(rawServer)
                 ?: return@withContext Result.failure(
                     IllegalArgumentException("Please enter a valid server URL (e.g., https://provider.example.com or http://provider.example.com:80).")
                 )
@@ -113,25 +114,42 @@ class XtreamRepository(
                 )
             }
 
-            runCatching {
-                val apiUrl = XtreamUrlBuilder.playerApiUrl(normalizedUrl)
-                val response = apiService.authenticate(apiUrl, cleanUser, cleanPass)
-                if (!response.isSuccessful) {
-                    throw IOException("Server returned HTTP ${response.code()}. Please check the server URL and credentials.")
+            // If user omitted http:// or https://, try HTTPS first then automatically fall back to HTTP
+            // since many Xtream Codes / Starshare panels listen only on HTTP.
+            val candidateBaseUrls = buildList {
+                add(normalizedUrl)
+                if (!rawServer.contains("://") && normalizedUrl.startsWith("https://", ignoreCase = true)) {
+                    add("http://" + normalizedUrl.removePrefix("https://"))
                 }
-                val raw = response.body()?.string().orEmpty()
-                val account = XtreamJsonParser.parseAuth(raw, normalizedUrl).getOrThrow()
-                credentialStore.saveCredentials(
-                    XtreamCredentials(
-                        serverUrl = normalizedUrl,
-                        username = cleanUser,
-                        password = cleanPass
-                    )
-                )
-                account
-            }.recoverCatching { throwable ->
-                throw friendlyError(throwable)
             }
+
+            var lastError: Throwable? = null
+            for (baseUrl in candidateBaseUrls) {
+                try {
+                    val apiUrl = XtreamUrlBuilder.playerApiUrl(baseUrl)
+                    val response = apiService.authenticate(apiUrl, cleanUser, cleanPass)
+                    if (!response.isSuccessful) {
+                        throw IOException("Server returned HTTP ${response.code()}. Please check the server URL and credentials.")
+                    }
+                    val raw = response.body()?.string().orEmpty()
+                    val account = XtreamJsonParser.parseAuth(raw, baseUrl).getOrThrow()
+                    credentialStore.saveCredentials(
+                        XtreamCredentials(
+                            serverUrl = baseUrl,
+                            username = cleanUser,
+                            password = cleanPass
+                        )
+                    )
+                    return@withContext Result.success(account)
+                } catch (e: Throwable) {
+                    lastError = e
+                    // Do not fall back to HTTP on explicit auth rejection (wrong username/password/expired)
+                    if (e is IllegalStateException) {
+                        return@withContext Result.failure(friendlyError(e))
+                    }
+                }
+            }
+            Result.failure(friendlyError(lastError ?: IOException("Unable to connect to the server.")))
         }
 
     suspend fun loadFullCatalog(
