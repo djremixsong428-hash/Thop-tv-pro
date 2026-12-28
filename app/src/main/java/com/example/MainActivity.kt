@@ -75,6 +75,7 @@ import com.example.ui.screens.CatchUpTvScreen
 import com.example.ui.screens.CuratedSectionScreen
 import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.GuestHomeScreen
+import com.example.ui.screens.GuestSerialsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveTvScreen
 import com.example.ui.screens.LoginScreen
@@ -84,6 +85,8 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SeriesDetailsOverlay
 import com.example.ui.screens.SeriesScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.AuthorizedMovieDetailOverlay
+import com.example.ui.screens.TvSerialsScreen
 import com.example.ui.theme.MyAndroidTvTheme
 import com.example.ui.theme.TvCardBorder
 import com.example.ui.theme.TvCrimson
@@ -112,7 +115,10 @@ class MainActivity : ComponentActivity() {
                         factory = MainViewModel.Factory(
                             repository = appContainer.repository,
                             appUpdateManager = appContainer.appUpdateManager,
-                            appPreferences = appContainer.preferences
+                            appPreferences = appContainer.preferences,
+                            zdkSerialsRepository = appContainer.zdkSerialsRepository,
+                            authorizedMoviesFeedRepository = appContainer.authorizedMoviesFeedRepository,
+                            importedSerialsRepository = appContainer.importedSerialsRepository
                         )
                     )
                     LaunchedEffect(openUpdateDialogRequested) {
@@ -156,6 +162,10 @@ private fun MyAndroidTvApp(
     val liveStreamFormat by viewModel.liveStreamFormat.collectAsStateWithLifecycle()
     val autoPlayNextEpisode by viewModel.autoPlayNextEpisode.collectAsStateWithLifecycle()
     val autoSyncIntervalHours by viewModel.autoSyncIntervalHours.collectAsStateWithLifecycle()
+    val customSerialWebsiteName by viewModel.customSerialWebsiteName.collectAsStateWithLifecycle()
+    val customSerialWebsiteUrl by viewModel.customSerialWebsiteUrl.collectAsStateWithLifecycle()
+    val zdkUiState by viewModel.zdkUiState.collectAsStateWithLifecycle()
+    val authorizedMoviesUiState by viewModel.authorizedMoviesUiState.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppInForeground by remember { mutableStateOf(true) }
@@ -201,6 +211,8 @@ private fun MyAndroidTvApp(
             uiState.activePlayback == null &&
             uiState.selectedMovie == null &&
             uiState.selectedSeries == null &&
+            zdkUiState.selectedSerial == null &&
+            authorizedMoviesUiState.selectedMovie == null &&
             uiState.selectedTab != TopNavTab.FOR_YOU
     ) {
         viewModel.selectTab(TopNavTab.FOR_YOU)
@@ -277,6 +289,31 @@ private fun MyAndroidTvApp(
                     )
                 }
 
+                uiState.selectedTab == TopNavTab.ZDK_SERIALS -> {
+                    val tvSerialsContext = LocalContext.current
+                    TvSerialsScreen(
+                        uiState = zdkUiState,
+                        onRetry = viewModel::loadZdkSerials,
+                        onSaveApiUrl = viewModel::saveZdkApiUrlAndLoad,
+                        onSelectCategory = viewModel::selectZdkCategory,
+                        onSelectLanguage = viewModel::selectZdkLanguage,
+                        onSearchQueryChange = viewModel::updateZdkSearchQuery,
+                        onEpisodeSearchQueryChange = viewModel::updateZdkEpisodeSearchQuery,
+                        onOpenSerial = viewModel::openZdkSerial,
+                        onCloseSerial = viewModel::closeZdkSerial,
+                        onPlayEpisode = viewModel::playZdkEpisode,
+                        onImportJson = viewModel::importZdkSerialsJson,
+                        onImportJsonUri = { uri -> viewModel.importZdkSerialsFromUri(tvSerialsContext, uri) },
+                        onExportJsonUri = { uri, list -> viewModel.exportZdkSerialsToUri(tvSerialsContext, uri, list) },
+                        onDeleteImportedSerial = viewModel::deleteImportedZdkSerial,
+                        onClearImportedSerials = viewModel::clearImportedZdkSerials,
+                        onClearImportFeedback = viewModel::clearZdkImportFeedback,
+                        onOpenSerials = { viewModel.selectTab(TopNavTab.SHOWS) },
+                        firstContentFocusRequester = contentFocusRequester,
+                        topNavFocusRequester = topNavFocusRequester
+                    )
+                }
+
                 // Guest mode: open straight into full login-free UI with zero forced login wall
                 !isAuthenticated -> {
                     val guestHostContext = LocalContext.current
@@ -294,6 +331,10 @@ private fun MyAndroidTvApp(
                             onConnectStarshare = viewModel::connectStarshare,
                             onAutoLoginNow = viewModel::autoLoginNow,
                             onOpenConnect = viewModel::openConnectOverlay,
+                            customWebsiteName = customSerialWebsiteName,
+                            customWebsiteUrl = customSerialWebsiteUrl,
+                            onSaveCustomWebsite = viewModel::saveCustomSerialWebsite,
+                            onPlayCustomStream = viewModel::playCustomSerialStream,
                             onDownloadApk = { viewModel.downloadLatestApk(guestHostContext) },
                             onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
                             onOpenGitHubSettings = viewModel::openGitHubSettings,
@@ -320,6 +361,41 @@ private fun MyAndroidTvApp(
                                     categoryId = ch.categoryId
                                 )
                             },
+                            firstContentFocusRequester = contentFocusRequester,
+                            topNavFocusRequester = topNavFocusRequester
+                        )
+                        TopNavTab.MOVIES -> MoviesScreen(
+                            categories = emptyList(),
+                            movies = emptyList(),
+                            selectedCategoryId = uiState.selectedMovieCategoryId,
+                            favoriteKeys = favoriteKeys,
+                            onSelectCategory = viewModel::selectMovieCategory,
+                            onOpenMovie = viewModel::openMovieDetails,
+                            onToggleFavorite = {},
+                            authorizedMoviesUiState = authorizedMoviesUiState,
+                            onOpenAuthorizedMovie = viewModel::openAuthorizedMovie,
+                            onRetryAuthorizedMovies = viewModel::loadAuthorizedMovies,
+                            onSaveAuthorizedMoviesFeedUrl = viewModel::saveAuthorizedMoviesFeedUrlAndLoad,
+                            onClearAuthorizedMoviesFeedUrl = viewModel::clearAuthorizedMoviesFeedUrl,
+                            onSelectAuthorizedMovieCategory = viewModel::selectAuthorizedMovieCategory,
+                            onAuthorizedMovieSearchChange = viewModel::updateAuthorizedMovieSearchQuery,
+                            firstContentFocusRequester = contentFocusRequester,
+                            topNavFocusRequester = topNavFocusRequester
+                        )
+                        TopNavTab.SHOWS -> GuestSerialsScreen(
+                            selectedCategoryId = uiState.selectedSeriesCategoryId,
+                            isStarshareConfigured = uiState.isStarshareConfigured,
+                            hasSavedCredentials = uiState.hasSavedCredentials,
+                            isConnecting = authState is AuthUiState.Connecting,
+                            customWebsiteName = customSerialWebsiteName,
+                            customWebsiteUrl = customSerialWebsiteUrl,
+                            onSaveCustomWebsite = viewModel::saveCustomSerialWebsite,
+                            onPlayCustomStream = viewModel::playCustomSerialStream,
+                            onSelectCategory = viewModel::selectSeriesCategory,
+                            onPlayLive = viewModel::playLiveChannel,
+                            onConnectStarshare = viewModel::connectStarshare,
+                            onAutoLoginNow = viewModel::autoLoginNow,
+                            onOpenConnect = viewModel::openConnectOverlay,
                             firstContentFocusRequester = contentFocusRequester,
                             topNavFocusRequester = topNavFocusRequester
                         )
@@ -397,6 +473,7 @@ private fun MyAndroidTvApp(
                                 onOpenLibraryItem = viewModel::openLibraryItem,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onOpenSeriesChannel = viewModel::openSeriesChannel,
+                                onSelectTab = viewModel::selectTab,
                                 precomputedChannelGroups = uiState.serialChannelGroups,
                                 precomputedTmkocSeries = uiState.tmkocSeries,
                                 precomputedSabLiveChannels = uiState.sabLiveChannels,
@@ -469,7 +546,14 @@ private fun MyAndroidTvApp(
                                 )
                             },
                             firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester
+                            topNavFocusRequester = topNavFocusRequester,
+                            authorizedMoviesUiState = authorizedMoviesUiState,
+                            onOpenAuthorizedMovie = viewModel::openAuthorizedMovie,
+                            onRetryAuthorizedMovies = viewModel::loadAuthorizedMovies,
+                            onSaveAuthorizedMoviesFeedUrl = viewModel::saveAuthorizedMoviesFeedUrlAndLoad,
+                            onClearAuthorizedMoviesFeedUrl = viewModel::clearAuthorizedMoviesFeedUrl,
+                            onSelectAuthorizedMovieCategory = viewModel::selectAuthorizedMovieCategory,
+                            onAuthorizedMovieSearchChange = viewModel::updateAuthorizedMovieSearchQuery
                         )
 
                         TopNavTab.SHOWS -> SeriesScreen(
@@ -494,6 +578,10 @@ private fun MyAndroidTvApp(
                                 )
                             },
                             precomputedChannelGroups = uiState.serialChannelGroups,
+                            customStreamName = customSerialWebsiteName,
+                            customStreamUrl = customSerialWebsiteUrl,
+                            onSaveCustomStream = viewModel::saveCustomSerialWebsite,
+                            onPlayCustomStream = viewModel::playCustomSerialStream,
                             firstContentFocusRequester = contentFocusRequester,
                             topNavFocusRequester = topNavFocusRequester
                         )
@@ -598,7 +686,7 @@ private fun MyAndroidTvApp(
                             topNavFocusRequester = topNavFocusRequester
                         )
 
-                        TopNavTab.FAVORITES, TopNavTab.SETTINGS -> Unit
+                        TopNavTab.FAVORITES, TopNavTab.SETTINGS, TopNavTab.ZDK_SERIALS -> Unit
                     }
                 }
             }
@@ -781,6 +869,15 @@ private fun MyAndroidTvApp(
                         onClose = viewModel::closeSeriesDetails
                     )
                 }
+            }
+
+            val selectedFeedMovie = authorizedMoviesUiState.selectedMovie
+            if (selectedFeedMovie != null && uiState.activePlayback == null) {
+                AuthorizedMovieDetailOverlay(
+                    movie = selectedFeedMovie,
+                    onPlay = viewModel::playAuthorizedMovie,
+                    onClose = viewModel::closeAuthorizedMovie
+                )
             }
 
             // Full-screen ExoPlayer Overlay

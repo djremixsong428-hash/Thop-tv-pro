@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -53,10 +54,13 @@ import com.example.data.model.LiveChannel
 import com.example.data.repository.XtreamRepository
 import com.example.ui.components.ChannelLogoTile
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.TvAtmosphericBackdrop
 import com.example.ui.components.TvCategoryChip
 import com.example.ui.components.TvFocusableCard
 import com.example.ui.theme.TvCardBorder
 import com.example.ui.theme.TvCrimson
+import com.example.ui.theme.TvGlassBarBg
+import com.example.ui.theme.TvGlassBorder
 import com.example.ui.theme.TvObsidian
 import com.example.ui.theme.TvSurface
 import com.example.ui.theme.TvSurfaceElevated
@@ -98,24 +102,33 @@ fun LiveTvScreen(
         else -> "Hindi & Marathi Live TV"
     }
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(TvObsidian)
-            .navigationBarsPadding()
-            .padding(top = 86.dp, start = 20.dp, end = 20.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Clean Hindi & Marathi only rail for fast TV D-pad surfing
-        Column(
+        TvAtmosphericBackdrop(
+            height = 280.dp,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+        Row(
             modifier = Modifier
-                .width(224.dp)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(16.dp))
-                .background(TvSurface)
-                .border(1.dp, TvCardBorder, RoundedCornerShape(16.dp))
-                .padding(12.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(top = 66.dp, start = 20.dp, end = 20.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            // Clean frosted glass Hindi & Marathi rail for fast TV D-pad surfing
+            Column(
+                modifier = Modifier
+                    .width(220.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(TvGlassBarBg)
+                    .border(1.dp, TvGlassBorder, RoundedCornerShape(16.dp))
+                    .padding(12.dp)
+            ) {
             Text(
                 text = "Languages",
                 style = MaterialTheme.typography.titleMedium,
@@ -216,6 +229,7 @@ fun LiveTvScreen(
                     }
                 }
             }
+        }
         }
     }
 }

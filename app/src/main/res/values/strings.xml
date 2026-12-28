@@ -13,6 +13,13 @@
     <string name="nav_search">Search</string>
     <string name="nav_settings">Settings</string>
     <string name="nav_favorites">Favorites</string>
+    <string name="nav_home_short">Home</string>
+    <string name="nav_live_short">Live TV</string>
+    <string name="nav_classic_tv">Classic TV</string>
+    <string name="nav_serials_short">Serials</string>
+    <string name="nav_tv_serials">TV Serials</string>
+    <string name="nav_zdk_serials">ZDK Serials</string>
+    <string name="nav_catch_up_short">Catch Up</string>
     <string name="live_quick_hint">Switch to LiveTV in One click</string>
 
     <!-- Login -->
@@ -66,11 +73,31 @@
     <string name="section_favorites">My Favorites</string>
     <string name="section_whats_new">What\'s New</string>
     <string name="section_latest_serials">Latest Serials</string>
+    <string name="section_trending_series">Trending Series</string>
+    <string name="section_recently_added">Recently Added</string>
+    <string name="section_comedy_movies">Comedy Movies</string>
+    <string name="badge_recently_added">Recently added</string>
     <string name="section_tmkoc">Taarak Mehta Ka Ooltah Chashmah</string>
     <string name="section_popular_channels">Popular Channels</string>
     <string name="section_live_channels">Live Channels</string>
     <string name="section_popular_movies">Featured Movies</string>
     <string name="section_popular_series">Popular Shows &amp; Series</string>
+    <string name="section_tv_serials">TV Serials</string>
+    <string name="section_serial_networks">Hindi &amp; Marathi Serial Channels</string>
+    <string name="section_playing_now_serial">Watch Now • 24×7 TV Serial</string>
+    <string name="badge_live_24x7">24×7 LIVE</string>
+    <string name="badge_connect_provider">Connect</string>
+    <string name="guest_serials_subtitle">Watch Taarak Mehta Ka Ooltah Chashmah 24×7 inside the app player, play any direct .m3u8/.mp4 stream URL, or connect your Xtream provider for full serial episodes.</string>
+    <string name="section_serial_websites">Play Inside App Player</string>
+    <string name="badge_open_web">Play</string>
+    <string name="action_add_website">Add Stream URL</string>
+    <string name="custom_website_dialog_title">Play Serial Stream in App</string>
+    <string name="custom_website_name_label">Channel / Serial Name</string>
+    <string name="custom_website_name_hint">e.g. Live Hindi Serial</string>
+    <string name="custom_website_url_label">Direct Stream URL (.m3u8 / .mp4 / .ts)</string>
+    <string name="custom_website_url_hint">https://example.com/stream.m3u8</string>
+    <string name="custom_website_url_error">Enter a valid http:// or https:// direct stream URL (.m3u8, .mp4, .ts).</string>
+    <string name="website_open_error">Could not play this link in the app player.</string>
     <string name="section_catch_up_programs">Recent &amp; Catch Up Programs</string>
     <string name="section_episodes">Episodes</string>
     <string name="section_seasons">Seasons</string>
@@ -178,4 +205,61 @@
     <string name="about_author_xzist">XZIST</string>
     <string name="about_author_mr_unknown">Mr.Unknown</string>
     <string name="about_author_cybersurma">CyberSurma</string>
+
+    <!-- ZDK Serials -->
+    <string name="zdk_api_url_button">API URL</string>
+    <string name="zdk_configure_api_button">Configure Authorized API</string>
+    <string name="zdk_open_serials_button">Open Serials</string>
+    <string name="zdk_checking_api">Checking authorized API at %1$s…</string>
+    <string name="zdk_search_placeholder">Search ZDK serials…</string>
+    <string name="zdk_episode_search_placeholder">Search episodes…</string>
+    <string name="zdk_clear_search">Clear search</string>
+    <string name="zdk_no_matching_serials">No matching serials found.</string>
+    <string name="zdk_no_episodes">No authorized episodes listed for this serial.</string>
+    <string name="zdk_no_playback_url">No authorized playback URL</string>
+    <string name="zdk_unavailable">Unavailable</string>
+    <string name="zdk_api_dialog_title">Authorized ZDK Serials API</string>
+    <string name="zdk_api_dialog_desc">Enter an officially authorized HTTPS JSON API endpoint. HTML scraping and bypassing access restrictions are disabled.</string>
+    <string name="zdk_api_dialog_label">Authorized HTTPS JSON API URL</string>
+    <string name="zdk_api_dialog_error">Please enter a valid HTTPS URL (starting with https://).</string>
+    <string name="zdk_api_dialog_save">Save &amp; Check</string>
+    <string name="zdk_api_dialog_reset">Reset</string>
+    <string name="zdk_badge_cached">%1$d cached</string>
+    <string name="zdk_badge_offline_cache">%1$d offline cache</string>
+    <string name="zdk_badge_serials">%1$d serials</string>
+    <string name="zdk_badge_episodes_count">%1$d Episodes</string>
+    <string name="zdk_action_play_episode">Play E%1$d</string>
+    <string name="zdk_import_serials_button">Import Serials</string>
+    <string name="zdk_import_dialog_title">Import / Export Serials (JSON)</string>
+    <string name="zdk_import_dialog_desc">Save authorized TV Serial metadata permanently in the local Room database. Supports .json files or pasted JSON. HTML scraping and undocumented AJAX endpoints are disabled.</string>
+    <string name="zdk_import_pick_file">Import JSON File</string>
+    <string name="zdk_export_json">Export JSON</string>
+    <string name="zdk_import_paste_label">Or paste authorized JSON catalog</string>
+    <string name="zdk_import_paste_placeholder">{\"serials\": [{\"id\": \"s1\", \"title\": \"Show\", \"language\": \"Hindi\", \"episodes\": []}]}</string>
+    <string name="zdk_import_paste_button">Save JSON to Room</string>
+    <string name="zdk_import_clear_button">Clear Saved Library</string>
+    <string name="zdk_badge_room_saved">%1$d saved locally</string>
+    <string name="zdk_badge_imported">IMPORTED</string>
+    <string name="zdk_remove_serial">Remove</string>
+    <string name="zdk_language_all">All Languages</string>
+    <string name="zdk_season_all">All Seasons</string>
+    <string name="zdk_season_label">Season %1$d</string>
+    <string name="zdk_remote_notice_prefix">Remote API notice:</string>
+
+    <!-- Authorized Movies JSON Feed -->
+    <string name="movies_feed_button">Feed URL</string>
+    <string name="movies_feed_chip">Authorized Feed</string>
+    <string name="movies_feed_dialog_title">Authorized Movies JSON Feed</string>
+    <string name="movies_feed_dialog_desc">Enter an officially authorized HTTPS JSON feed URL containing Movies. Only HTTPS URLs are accepted; no scraping or dynamic plugins are allowed.</string>
+    <string name="movies_feed_dialog_label">Authorized HTTPS JSON Feed URL</string>
+    <string name="movies_feed_dialog_placeholder">https://example.com/movies.json</string>
+    <string name="movies_feed_dialog_error">Please enter a valid HTTPS URL (starting with https://).</string>
+    <string name="movies_feed_dialog_save">Save &amp; Load</string>
+    <string name="movies_feed_dialog_clear">Clear</string>
+    <string name="movies_feed_search_placeholder">Search movies feed…</string>
+    <string name="movies_feed_empty_title">No Authorized Movies Feed</string>
+    <string name="movies_feed_empty_body">Configure an authorized HTTPS JSON feed URL for Movies, or connect your Xtream provider to browse movies here.</string>
+    <string name="movies_feed_checking">Loading authorized Movies feed…</string>
+    <string name="movies_feed_no_playback_url">No authorized playback URL</string>
+    <string name="movies_feed_badge_count">%1$d titles</string>
 </resources>

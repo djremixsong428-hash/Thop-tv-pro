@@ -190,6 +190,17 @@ object SerialChannelCatalog {
             logoMatcher = Regex("(?<![a-z])(fakt\\s*marathi|marathibana)(?![a-z])", RegexOption.IGNORE_CASE),
             logoTokens = listOf("fakt", "marathibana")
         ),
+        SerialChannelBrand(
+            id = "zee_yuva",
+            displayName = "ZEE युवा",
+            tagline = "MARATHI",
+            isMarathi = true,
+            bgStart = Color(0xFF281942),
+            bgEnd = Color(0xFF140C24),
+            accent = Color(0xFFA78BFA),
+            matcher = Regex("(?<![a-z])zee\\s*yuva(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("zee", "yuva")
+        ),
 
         // --- Hindi Networks ---
         SerialChannelBrand(
@@ -305,6 +316,29 @@ object SerialChannelCatalog {
             logoMatcher = Regex("(?<![a-z])shemaroo(\\s*(tv|umang|hd))?(?![a-z])", RegexOption.IGNORE_CASE),
             logoExclude = Regex("(?<![a-z])(marathibana|bollywood|bhakti|josh)(?![a-z])", RegexOption.IGNORE_CASE),
             logoTokens = listOf("shemaroo")
+        ),
+        SerialChannelBrand(
+            id = "dd_national",
+            displayName = "DD National",
+            tagline = "HINDI • CLASSIC",
+            isMarathi = false,
+            bgStart = Color(0xFF172C40),
+            bgEnd = Color(0xFF0C1824),
+            accent = Color(0xFF38BDF8),
+            matcher = Regex("(?<![a-z])(dd\\s*national|dd\\s*bharati|doordarshan)(?![a-z])", RegexOption.IGNORE_CASE),
+            logoMatcher = Regex("(?<![a-z])dd\\s*national(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("dd", "national")
+        ),
+        SerialChannelBrand(
+            id = "big_magic",
+            displayName = "BIG Magic",
+            tagline = "HINDI • COMEDY",
+            isMarathi = false,
+            bgStart = Color(0xFF3B2414),
+            bgEnd = Color(0xFF1F120A),
+            accent = Color(0xFFFBBF24),
+            matcher = Regex("(?<![a-z])big\\s*magic(?![a-z])", RegexOption.IGNORE_CASE),
+            logoTokens = listOf("big", "magic")
         )
     )
 
@@ -481,6 +515,8 @@ fun SerialChannelBoxCard(
     group: SerialChannelGroup,
     modifier: Modifier = Modifier,
     cardWidth: Dp? = null,
+    badgeTextOverride: String? = null,
+    highlightBadge: Boolean = false,
     testTag: String = "serial_channel_box_${group.brand.id}",
     onClick: () -> Unit
 ) {
@@ -589,17 +625,23 @@ fun SerialChannelBoxCard(
                 )
             }
 
-            // Show count pill inside bottom-right corner
+            // Show count pill or custom status badge inside bottom-right corner
+            val resolvedBadge = badgeTextOverride ?: "${group.series.size} shows"
             Text(
-                text = "${group.series.size} shows",
+                text = resolvedBadge,
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.9f),
+                fontWeight = if (highlightBadge) FontWeight.Bold else FontWeight.Medium,
+                color = Color.White.copy(alpha = if (highlightBadge) 1f else 0.9f),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(8.dp)
                     .clip(ChannelCountPillShape)
-                    .background(ChannelCountPillBg)
-                    .border(0.75.dp, ChannelCountPillBorder, ChannelCountPillShape)
+                    .background(if (highlightBadge) com.example.ui.theme.TvBadgeRed else ChannelCountPillBg)
+                    .border(
+                        0.75.dp,
+                        if (highlightBadge) Color.White.copy(alpha = 0.45f) else ChannelCountPillBorder,
+                        ChannelCountPillShape
+                    )
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             )
         }

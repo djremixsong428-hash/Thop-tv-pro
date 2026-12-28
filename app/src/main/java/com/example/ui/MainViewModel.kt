@@ -21,7 +21,17 @@ import com.example.data.model.SeriesDetails
 import com.example.data.model.SeriesItem
 import com.example.data.model.TopNavTab
 import com.example.data.model.XtreamCredentials
+import com.example.data.model.AuthorizedMovieItem
+import com.example.data.model.AuthorizedMoviesFeedState
+import com.example.data.model.AuthorizedMoviesUiState
+import com.example.data.model.ZdkCatalogLoadState
+import com.example.data.model.ZdkEpisode
+import com.example.data.model.ZdkSerial
+import com.example.data.model.ZdkSerialsUiState
 import com.example.data.local.AppPreferences
+import com.example.data.remote.AuthorizedMoviesFeedRepository
+import com.example.data.remote.ImportedSerialsRepository
+import com.example.data.remote.ZdkSerialsRepository
 import com.example.data.repository.CatalogSnapshot
 import com.example.data.repository.XtreamRepository
 import com.example.data.update.AppUpdateInfo
@@ -109,11 +119,20 @@ data class TvAppUiState(
 class MainViewModel(
     private val repository: XtreamRepository,
     private val appUpdateManager: AppUpdateManager? = null,
-    private val appPreferences: AppPreferences? = null
+    private val appPreferences: AppPreferences? = null,
+    private val zdkSerialsRepository: ZdkSerialsRepository? = null,
+    private val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository? = null,
+    private val importedSerialsRepository: ImportedSerialsRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TvAppUiState())
     val uiState: StateFlow<TvAppUiState> = _uiState.asStateFlow()
+
+    private val _zdkUiState = MutableStateFlow(ZdkSerialsUiState())
+    val zdkUiState: StateFlow<ZdkSerialsUiState> = _zdkUiState.asStateFlow()
+
+    private val _authorizedMoviesUiState = MutableStateFlow(AuthorizedMoviesUiState())
+    val authorizedMoviesUiState: StateFlow<AuthorizedMoviesUiState> = _authorizedMoviesUiState.asStateFlow()
 
     val favorites: StateFlow<List<LibraryItem>> = repository.favorites.stateIn(
         scope = viewModelScope,
@@ -160,6 +179,24 @@ class MainViewModel(
             initialValue = AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS
         )
 
+    val customSerialWebsiteName: StateFlow<String> = (
+        appPreferences?.customSerialWebsiteName
+            ?: kotlinx.coroutines.flow.flowOf("")
+        ).stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = ""
+        )
+
+    val customSerialWebsiteUrl: StateFlow<String> = (
+        appPreferences?.customSerialWebsiteUrl
+            ?: kotlinx.coroutines.flow.flowOf("")
+        ).stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = ""
+        )
+
     private var activeCredentials: XtreamCredentials? = null
     private var catalogJob: Job? = null
     private var updateLoopJob: Job? = null
@@ -170,6 +207,24 @@ class MainViewModel(
     init {
         restoreSession()
         initAutoUpdateCheck()
+        observeImportedSerials()
+    }
+
+    private fun observeImportedSerials() {
+        val repo = importedSerialsRepository ?: return
+        viewModelScope.launch {
+            repo.observeSerials().collect { imported ->
+                _zdkUiState.update { state ->
+                    val updatedSelected = state.selectedSerial?.let { sel ->
+                        if (sel.isImported) imported.firstOrNull { it.id == sel.id } else sel
+                    }
+                    state.copy(
+                        importedSerials = imported,
+                        selectedSerial = updatedSelected
+                    )
+                }
+            }
+        }
     }
 
     private fun initAutoUpdateCheck() {
@@ -1070,6 +1125,415 @@ class MainViewModel(
                 loadEpgForChannel(channel)
             }
         }
+        if (tab == TopNavTab.ZDK_SERIALS && _zdkUiState.value.loadState is ZdkCatalogLoadState.Idle) {
+            loadZdkSerials(forceRefresh = false)
+        }
+        if (tab == TopNavTab.MOVIES && _authorizedMoviesUiState.value.loadState is AuthorizedMoviesFeedState.NotConfigured) {
+            loadAuthorizedMovies(forceRefresh = false)
+        }
+    }
+
+    fun loadAuthorizedMovies(forceRefresh: Boolean = false) {
+        val repo = authorizedMoviesFeedRepository ?: return
+        viewModelScope.launch {
+            val savedUrl = appPreferences?.authorizedMoviesFeedUrl?.first().orEmpty().trim()
+            if (savedUrl.isEmpty()) {
+                _authorizedMoviesUiState.update {
+                    it.copy(
+                        feedUrl = "",
+                        loadState = AuthorizedMoviesFeedState.NotConfigured,
+                        isRefreshing = false,
+                        selectedCategory = null,
+                        selectedMovie = null
+                    )
+                }
+                return@launch
+            }
+            val hadLoaded = _authorizedMoviesUiState.value.loadState is AuthorizedMoviesFeedState.Loaded
+            _authorizedMoviesUiState.update {
+                it.copy(
+                    feedUrl = savedUrl,
+                    loadState = if (hadLoaded && !forceRefresh) it.loadState else AuthorizedMoviesFeedState.Loading,
+                    isRefreshing = hadLoaded
+                )
+            }
+            val result = repo.fetchMovies(savedUrl, forceRefresh = forceRefresh)
+            _authorizedMoviesUiState.update { state ->
+                val validCategory = if (result is AuthorizedMoviesFeedState.Loaded && state.selectedCategory != null) {
+                    val available = if (result.categories.isNotEmpty()) {
+                        result.categories
+                    } else {
+                        result.movies.flatMap { listOf(it.category, it.language) }.filter { it.isNotBlank() }
+                    }
+                    state.selectedCategory.takeIf { sel -> available.any { it.equals(sel, ignoreCase = true) } }
+                } else null
+                state.copy(
+                    feedUrl = savedUrl,
+                    loadState = result,
+                    isRefreshing = false,
+                    selectedCategory = validCategory,
+                    selectedMovie = if (result is AuthorizedMoviesFeedState.Loaded) {
+                        state.selectedMovie?.let { sel -> result.movies.firstOrNull { it.id == sel.id } }
+                    } else null
+                )
+            }
+        }
+    }
+
+    fun saveAuthorizedMoviesFeedUrlAndLoad(rawUrl: String) {
+        val normalized = AuthorizedMoviesFeedRepository.normalizeAuthorizedHttpsUrl(rawUrl) ?: run {
+            _authorizedMoviesUiState.update {
+                it.copy(
+                    loadState = AuthorizedMoviesFeedState.Error(
+                        title = "Invalid Feed URL",
+                        message = "Only a valid authorized HTTPS URL (starting with https://) is allowed.",
+                        sourceUrl = rawUrl.trim()
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            appPreferences?.setAuthorizedMoviesFeedUrl(normalized)
+            authorizedMoviesFeedRepository?.clearCache()
+            _authorizedMoviesUiState.update {
+                it.copy(
+                    feedUrl = normalized,
+                    selectedCategory = null,
+                    selectedMovie = null,
+                    searchQuery = "",
+                    loadState = AuthorizedMoviesFeedState.Loading
+                )
+            }
+            loadAuthorizedMovies(forceRefresh = true)
+        }
+    }
+
+    fun clearAuthorizedMoviesFeedUrl() {
+        viewModelScope.launch {
+            appPreferences?.setAuthorizedMoviesFeedUrl("")
+            authorizedMoviesFeedRepository?.clearCache()
+            _authorizedMoviesUiState.value = AuthorizedMoviesUiState()
+        }
+    }
+
+    fun selectAuthorizedMovieCategory(category: String?) {
+        _authorizedMoviesUiState.update { it.copy(selectedCategory = category) }
+    }
+
+    fun updateAuthorizedMovieSearchQuery(query: String) {
+        _authorizedMoviesUiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun openAuthorizedMovie(movie: AuthorizedMovieItem) {
+        _authorizedMoviesUiState.update { it.copy(selectedMovie = movie) }
+    }
+
+    fun closeAuthorizedMovie() {
+        _authorizedMoviesUiState.update { it.copy(selectedMovie = null) }
+    }
+
+    fun playAuthorizedMovie(movie: AuthorizedMovieItem) {
+        val url = movie.streamUrl?.takeIf {
+            com.example.ui.screens.SerialStreamHelper.normalizeStreamUrl(it) != null &&
+                it.startsWith("https://", ignoreCase = true)
+        } ?: run {
+            _uiState.update {
+                it.copy(statusBannerMessage = "No authorized playback URL is available for this movie.")
+            }
+            return
+        }
+        val ext = com.example.ui.screens.SerialStreamHelper.containerExtensionFor(url)
+        val playable = PlayableMedia(
+            id = "auth_movie_${movie.id}",
+            title = movie.title,
+            subtitle = listOf(movie.category, movie.language, movie.year).filter { it.isNotBlank() }.joinToString(" • "),
+            streamUrl = url,
+            artworkUrl = movie.backdropUrl ?: movie.posterUrl,
+            contentType = ContentType.MOVIE,
+            isLive = false,
+            containerExtension = ext,
+            directSource = url
+        )
+        viewModelScope.launch {
+            repository.recordProgress(playable, 0L, 0L)
+            _authorizedMoviesUiState.update { it.copy(selectedMovie = null) }
+            _uiState.update {
+                it.copy(
+                    activePlayback = playable,
+                    activeChannelQueue = emptyList(),
+                    activeEpisodeQueue = emptyList()
+                )
+            }
+        }
+    }
+
+    fun loadZdkSerials(forceRefresh: Boolean = false) {
+        val repo = zdkSerialsRepository ?: return
+        viewModelScope.launch {
+            val savedApi = appPreferences?.zdkApiUrl?.first().orEmpty()
+                .ifBlank { ZdkSerialsUiState.DEFAULT_ZDK_SITE_URL }
+            val hadLoaded = _zdkUiState.value.loadState is ZdkCatalogLoadState.Loaded
+            _zdkUiState.update {
+                it.copy(
+                    apiUrl = savedApi,
+                    loadState = if (hadLoaded && !forceRefresh) it.loadState else ZdkCatalogLoadState.Loading,
+                    isRefreshing = hadLoaded
+                )
+            }
+            val result = repo.fetchSerials(savedApi, forceRefresh = forceRefresh)
+            _zdkUiState.update { state ->
+                val validSelectedCategory = if (result is ZdkCatalogLoadState.Loaded && state.selectedCategory != null) {
+                    val available = if (result.categories.isNotEmpty()) {
+                        result.categories
+                    } else {
+                        result.serials.flatMap { listOf(it.category, it.channel, it.language) }
+                            .filter { it.isNotBlank() }
+                    }
+                    state.selectedCategory.takeIf { sel -> available.any { it.equals(sel, ignoreCase = true) } }
+                } else {
+                    null
+                }
+                state.copy(
+                    apiUrl = savedApi,
+                    loadState = result,
+                    isRefreshing = false,
+                    selectedCategory = validSelectedCategory,
+                    selectedSerial = if (result is ZdkCatalogLoadState.Loaded) {
+                        state.selectedSerial?.let { sel -> result.serials.firstOrNull { it.id == sel.id } }
+                    } else null
+                )
+            }
+        }
+    }
+
+    fun saveZdkApiUrlAndLoad(rawUrl: String) {
+        val candidate = rawUrl.trim().ifBlank { ZdkSerialsUiState.DEFAULT_ZDK_SITE_URL }
+        val normalized = ZdkSerialsRepository.normalizeAuthorizedHttpsUrl(candidate) ?: run {
+            _zdkUiState.update {
+                it.copy(
+                    loadState = ZdkCatalogLoadState.Error(
+                        title = "Invalid API URL",
+                        message = "Only a valid authorized HTTPS URL (starting with https://) is allowed.",
+                        sourceUrl = candidate
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            appPreferences?.setZdkApiUrl(normalized)
+            zdkSerialsRepository?.clearCache()
+            _zdkUiState.update {
+                it.copy(
+                    apiUrl = normalized,
+                    selectedCategory = null,
+                    selectedSerial = null,
+                    episodeSearchQuery = "",
+                    loadState = ZdkCatalogLoadState.Loading
+                )
+            }
+            loadZdkSerials(forceRefresh = true)
+        }
+    }
+
+    fun selectZdkCategory(category: String?) {
+        _zdkUiState.update { it.copy(selectedCategory = category) }
+    }
+
+    fun selectZdkLanguage(language: String?) {
+        _zdkUiState.update { it.copy(selectedLanguage = language) }
+    }
+
+    fun updateZdkSearchQuery(query: String) {
+        _zdkUiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun updateZdkEpisodeSearchQuery(query: String) {
+        _zdkUiState.update { it.copy(episodeSearchQuery = query) }
+    }
+
+    fun openZdkSerial(serial: ZdkSerial) {
+        _zdkUiState.update { it.copy(selectedSerial = serial, episodeSearchQuery = "") }
+    }
+
+    fun closeZdkSerial() {
+        _zdkUiState.update { it.copy(selectedSerial = null, episodeSearchQuery = "") }
+    }
+
+    fun clearZdkImportFeedback() {
+        _zdkUiState.update { it.copy(importStatusMessage = null, importErrorMessage = null) }
+    }
+
+    fun importZdkSerialsJson(rawJson: String) {
+        val repo = importedSerialsRepository ?: return
+        viewModelScope.launch {
+            _zdkUiState.update {
+                it.copy(isImporting = true, importStatusMessage = null, importErrorMessage = null)
+            }
+            when (val res = repo.importFromJson(rawJson, sourceLabel = "pasted-json")) {
+                is ImportedSerialsRepository.ImportResult.Success -> {
+                    _zdkUiState.update {
+                        it.copy(
+                            isImporting = false,
+                            importStatusMessage = "Imported ${res.serialCount} serial(s) and ${res.episodeCount} episode(s) to local Room database."
+                        )
+                    }
+                }
+                is ImportedSerialsRepository.ImportResult.Failure -> {
+                    _zdkUiState.update {
+                        it.copy(
+                            isImporting = false,
+                            importErrorMessage = res.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun importZdkSerialsFromUri(context: android.content.Context, uri: android.net.Uri) {
+        val repo = importedSerialsRepository ?: return
+        viewModelScope.launch {
+            _zdkUiState.update {
+                it.copy(isImporting = true, importStatusMessage = null, importErrorMessage = null)
+            }
+            when (val res = repo.importFromUri(context, uri)) {
+                is ImportedSerialsRepository.ImportResult.Success -> {
+                    _zdkUiState.update {
+                        it.copy(
+                            isImporting = false,
+                            importStatusMessage = "Imported ${res.serialCount} serial(s) and ${res.episodeCount} episode(s) to local Room database."
+                        )
+                    }
+                }
+                is ImportedSerialsRepository.ImportResult.Failure -> {
+                    _zdkUiState.update {
+                        it.copy(
+                            isImporting = false,
+                            importErrorMessage = res.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun exportZdkSerialsToUri(
+        context: android.content.Context,
+        uri: android.net.Uri,
+        serialsToExport: List<ZdkSerial>
+    ) {
+        val repo = importedSerialsRepository ?: return
+        viewModelScope.launch {
+            _zdkUiState.update {
+                it.copy(isImporting = true, importStatusMessage = null, importErrorMessage = null)
+            }
+            when (val res = repo.exportToUri(context, uri, serialsToExport)) {
+                is ImportedSerialsRepository.ExportResult.Success -> {
+                    _zdkUiState.update {
+                        it.copy(
+                            isImporting = false,
+                            importStatusMessage = "Exported ${res.serialCount} serial(s) as JSON."
+                        )
+                    }
+                }
+                is ImportedSerialsRepository.ExportResult.Failure -> {
+                    _zdkUiState.update {
+                        it.copy(
+                            isImporting = false,
+                            importErrorMessage = res.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun deleteImportedZdkSerial(serialId: String) {
+        val repo = importedSerialsRepository ?: return
+        viewModelScope.launch {
+            repo.deleteSerial(serialId)
+            _zdkUiState.update { state ->
+                state.copy(
+                    selectedSerial = state.selectedSerial?.takeIf { it.id != serialId },
+                    importStatusMessage = "Removed serial from local Room database."
+                )
+            }
+        }
+    }
+
+    fun clearImportedZdkSerials() {
+        val repo = importedSerialsRepository ?: return
+        viewModelScope.launch {
+            repo.clearAll()
+            _zdkUiState.update { state ->
+                state.copy(
+                    selectedSerial = state.selectedSerial?.takeIf { !it.isImported },
+                    importStatusMessage = "Cleared saved local TV Serials library.",
+                    importErrorMessage = null
+                )
+            }
+        }
+    }
+
+    fun playZdkEpisode(serial: ZdkSerial, episode: ZdkEpisode) {
+        val url = episode.streamUrl?.takeIf {
+            com.example.ui.screens.SerialStreamHelper.normalizeStreamUrl(it) != null &&
+                it.startsWith("https://", ignoreCase = true)
+        } ?: run {
+            _uiState.update {
+                it.copy(statusBannerMessage = "No authorized playback URL is available for this episode.")
+            }
+            return
+        }
+        val episodeQueue = serial.episodes.mapNotNull { ep ->
+            val epUrl = ep.streamUrl?.takeIf {
+                com.example.ui.screens.SerialStreamHelper.normalizeStreamUrl(it) != null &&
+                    it.startsWith("https://", ignoreCase = true)
+            } ?: return@mapNotNull null
+            val epExt = com.example.ui.screens.SerialStreamHelper.containerExtensionFor(epUrl)
+            EpisodeItem(
+                id = "zdk_${serial.id}_${ep.id}",
+                episodeNum = ep.number,
+                seasonNumber = ep.seasonNumber.coerceAtLeast(1),
+                title = ep.title,
+                plot = "",
+                duration = ep.duration,
+                coverUrl = ep.thumbnailUrl ?: serial.posterUrl,
+                containerExtension = epExt,
+                directSource = epUrl,
+                airDateLabel = ep.airDate
+            )
+        }
+        val currentExt = com.example.ui.screens.SerialStreamHelper.containerExtensionFor(url)
+        val playable = PlayableMedia(
+            id = "zdk_${serial.id}_${episode.id}",
+            title = "${serial.title} • S${episode.seasonNumber.coerceAtLeast(1)} E${episode.number}",
+            subtitle = episode.title,
+            streamUrl = url,
+            artworkUrl = episode.thumbnailUrl ?: serial.posterUrl,
+            contentType = ContentType.EPISODE,
+            // Serial episodes (including HLS .m3u8 VOD playlists) are on-demand and must allow seeking/resume
+            isLive = false,
+            parentSeriesId = serial.id,
+            seasonNumber = episode.seasonNumber.coerceAtLeast(1),
+            episodeNumber = episode.number,
+            containerExtension = currentExt,
+            directSource = url
+        )
+        viewModelScope.launch {
+            repository.recordProgress(playable, 0L, 0L)
+            _uiState.update {
+                it.copy(
+                    activePlayback = playable,
+                    activeChannelQueue = emptyList(),
+                    activeEpisodeQueue = episodeQueue,
+                    activeSeriesId = serial.id,
+                    activeSeriesName = serial.title
+                )
+            }
+        }
     }
 
     fun selectLiveCategory(categoryId: String?) {
@@ -1307,6 +1771,28 @@ class MainViewModel(
         if (current.contentType != ContentType.EPISODE || queue.isEmpty()) return false
         val currentIndex = queue.indexOfFirst { it.id == current.id }
         val next = queue.getOrNull(currentIndex + 1) ?: return false
+        if (next.id.startsWith("zdk_") && !next.directSource.isNullOrBlank()) {
+            val nextUrl = next.directSource
+            val playable = PlayableMedia(
+                id = next.id,
+                title = "${_uiState.value.activeSeriesName} • E${next.episodeNum}",
+                subtitle = next.title,
+                streamUrl = nextUrl,
+                artworkUrl = next.coverUrl,
+                contentType = ContentType.EPISODE,
+                isLive = false,
+                parentSeriesId = _uiState.value.activeSeriesId,
+                seasonNumber = next.seasonNumber,
+                episodeNumber = next.episodeNum,
+                containerExtension = next.containerExtension,
+                directSource = nextUrl
+            )
+            viewModelScope.launch {
+                repository.recordProgress(playable, 0L, 0L)
+                _uiState.update { it.copy(activePlayback = playable) }
+            }
+            return true
+        }
         playEpisode(_uiState.value.activeSeriesId, _uiState.value.activeSeriesName, next, queue)
         return true
     }
@@ -1442,6 +1928,44 @@ class MainViewModel(
         }
     }
 
+    fun saveCustomSerialWebsite(name: String, normalizedUrl: String) {
+        viewModelScope.launch {
+            appPreferences?.setCustomSerialWebsite(name, normalizedUrl)
+            playCustomSerialStream(name, normalizedUrl)
+        }
+    }
+
+    fun playCustomSerialStream(name: String, rawUrl: String) {
+        val cleanUrl = com.example.ui.screens.SerialStreamHelper.normalizeStreamUrl(rawUrl) ?: run {
+            _uiState.update { it.copy(statusBannerMessage = "Invalid stream URL.") }
+            return
+        }
+        val isVod = com.example.ui.screens.SerialStreamHelper.isLikelyVodStream(cleanUrl)
+        val ext = com.example.ui.screens.SerialStreamHelper.containerExtensionFor(cleanUrl)
+        val title = name.trim().ifBlank { "My Serial Stream" }
+        val playable = PlayableMedia(
+            id = "custom_stream_${cleanUrl.hashCode()}",
+            title = title,
+            subtitle = "In-App Player • Direct Stream",
+            streamUrl = cleanUrl,
+            artworkUrl = null,
+            contentType = if (isVod) ContentType.MOVIE else ContentType.LIVE,
+            isLive = !isVod,
+            containerExtension = ext,
+            directSource = cleanUrl
+        )
+        viewModelScope.launch {
+            repository.recordProgress(playable, 0L, 0L)
+            _uiState.update {
+                it.copy(
+                    activePlayback = playable,
+                    activeChannelQueue = emptyList(),
+                    activeEpisodeQueue = emptyList()
+                )
+            }
+        }
+    }
+
     fun clearWatchHistory() {
         viewModelScope.launch {
             repository.clearWatchHistory()
@@ -1464,11 +1988,19 @@ class MainViewModel(
         catalogJob?.cancel()
         activeCredentials = null
         val prev = _uiState.value
+        val prevZdkApiUrl = _zdkUiState.value.apiUrl
+        val prevMoviesFeedUrl = _authorizedMoviesUiState.value.feedUrl
         viewModelScope.launch {
             repository.logout()
-            // Keep GitHub repo link & sync frequency, and pause auto-login after explicit logout
+            // Keep GitHub repo link, authorized HTTPS JSON feed URLs & pause auto-login after explicit logout
             if (prev.updateFeedUrl.isNotBlank()) {
                 appPreferences?.setUpdateFeedUrl(prev.updateFeedUrl)
+            }
+            if (prevZdkApiUrl.isNotBlank() && prevZdkApiUrl != ZdkSerialsUiState.DEFAULT_ZDK_SITE_URL) {
+                appPreferences?.setZdkApiUrl(prevZdkApiUrl)
+            }
+            if (prevMoviesFeedUrl.isNotBlank()) {
+                appPreferences?.setAuthorizedMoviesFeedUrl(prevMoviesFeedUrl)
             }
             appPreferences?.setAutoLoginEnabled(false)
             _uiState.value = TvAppUiState(
@@ -1596,11 +2128,21 @@ class MainViewModel(
     class Factory(
         private val repository: XtreamRepository,
         private val appUpdateManager: AppUpdateManager? = null,
-        private val appPreferences: AppPreferences? = null
+        private val appPreferences: AppPreferences? = null,
+        private val zdkSerialsRepository: ZdkSerialsRepository? = null,
+        private val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository? = null,
+        private val importedSerialsRepository: ImportedSerialsRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(repository, appUpdateManager, appPreferences) as T
+            return MainViewModel(
+                repository,
+                appUpdateManager,
+                appPreferences,
+                zdkSerialsRepository,
+                authorizedMoviesFeedRepository,
+                importedSerialsRepository
+            ) as T
         }
     }
 

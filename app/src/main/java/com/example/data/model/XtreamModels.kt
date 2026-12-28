@@ -30,6 +30,7 @@ enum class TopNavTab(val route: String) {
     CATCH_UP("catch_up"),
     MOVIES("movies"),
     SHOWS("shows"),
+    ZDK_SERIALS("zdk_serials"),
     KIDS("kids"),
     MUSIC("music"),
     SPORTS("sports"),

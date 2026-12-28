@@ -1,0 +1,23 @@
+MY OTT – ZDK SERIALS PROVIDER INTEGRATION REQUEST
+
+Project: Existing My OTT Android TV app.
+
+Task:
+Add a TV Serials provider section using the supplied ZDKSerials plugin package only if the app's existing runtime supports this exact Cloudstream-style plugin format and its required dependencies.
+
+Important:
+- Do not redesign or change the existing My OTT UI.
+- Do not change Movies, Live TV, player, navigation, settings, or any existing features.
+- Add provider content only under the TV Serials section.
+- Preserve Android TV full-screen layout and D-pad/remote navigation.
+- Do not claim the provider is integrated until it builds and successfully loads authorized serial listings and playback links.
+- The supplied .cs3 package is a compiled plugin archive containing manifest.json and classes.dex (Dalvik bytecode), not Kotlin/Java source code. Do not rename it and treat it as source.
+- If the app cannot load this plugin format, explain that limitation and request an authorized API/source implementation for the provider. Do not bypass access controls or scrape restricted content.
+
+Available companion metadata:
+Plugin name: ZDKSerials
+Version: 3
+Plugin class: com.zdkserials.ZDKSerialsPlugin
+Main implementation class: com.zdkserials.ZDKSerials
+
+First inspect the existing project architecture and report whether it supports this plugin runtime. Make the smallest possible change and preserve all unrelated files and behavior.

@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +66,7 @@ import coil.size.Precision
 import com.example.R
 import com.example.data.local.DevicePerformanceProfile
 import com.example.data.model.ContentType
+import com.example.ui.theme.TvBadgeRed
 import com.example.ui.theme.TvCardBorder
 import com.example.ui.theme.TvCardBorderHighlight
 import com.example.ui.theme.TvCrimson
@@ -83,6 +85,12 @@ private val PosterBottomScrimBrush = Brush.verticalGradient(
     0.0f to Color.Transparent,
     0.45f to Color.Black.copy(alpha = 0.45f),
     1.0f to Color.Black.copy(alpha = 0.92f)
+)
+private val SharedBackdropScrimBrush = Brush.verticalGradient(
+    0.0f to TvObsidian.copy(alpha = 0.34f),
+    0.5f to TvObsidian.copy(alpha = 0.56f),
+    0.85f to TvObsidian.copy(alpha = 0.94f),
+    1.0f to TvObsidian
 )
 private val CardShape14 = RoundedCornerShape(14.dp)
 private val CardShape12 = RoundedCornerShape(12.dp)
@@ -153,6 +161,7 @@ fun MediaPosterCard(
     subtitle: String?,
     imageUrl: String?,
     badgeText: String? = null,
+    bottomCenterBadge: String? = null,
     isLive: Boolean = false,
     progressFraction: Float? = null,
     aspectRatio: Float = 16f / 9f,
@@ -160,6 +169,8 @@ fun MediaPosterCard(
     fallbackIcon: ImageVector = Icons.Filled.Movie,
     isFavorite: Boolean = false,
     onFavoriteClick: (() -> Unit)? = null,
+    showSubtitleBelow: Boolean = true,
+    showTitleOverlay: Boolean = true,
     testTag: String = "media_poster_card",
     onClick: () -> Unit
 ) {
@@ -183,14 +194,16 @@ fun MediaPosterCard(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Deep 4K OLED bottom scrim for razor-sharp title legibility
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(PosterBottomScrimBrush)
-                )
+                // Soft bottom scrim when showing title or centered red pill
+                if (showTitleOverlay || !bottomCenterBadge.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (showTitleOverlay) 56.dp else 38.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(PosterBottomScrimBrush)
+                    )
+                }
 
                 if (!badgeText.isNullOrBlank()) {
                     Row(
@@ -198,7 +211,7 @@ fun MediaPosterCard(
                             .align(Alignment.TopStart)
                             .padding(8.dp)
                             .clip(BadgeShape6)
-                            .background(if (isLive) TvCrimson else BadgeDarkBg)
+                            .background(if (isLive) TvBadgeRed else BadgeDarkBg)
                             .border(0.75.dp, BadgeBorderColor, BadgeShape6)
                             .padding(horizontal = 7.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -231,7 +244,7 @@ fun MediaPosterCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(FavBadgeBg)
                                 .border(0.75.dp, BadgeBorderColor, CircleShape),
@@ -241,42 +254,75 @@ fun MediaPosterCard(
                                 imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                 contentDescription = if (isFavorite) "Remove favorite" else "Save favorite",
                                 tint = if (isFavorite) TvCrimson else TvTextPrimary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
                 }
 
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TvTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(
-                            start = 10.dp,
-                            end = 10.dp,
-                            bottom = if (progressFraction != null) 12.dp else 8.dp
+                if (showTitleOverlay && bottomCenterBadge.isNullOrBlank()) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TvTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(
+                                start = 10.dp,
+                                end = 10.dp,
+                                bottom = if (progressFraction != null) 12.dp else 8.dp
+                            )
+                    )
+                }
+
+                if (!bottomCenterBadge.isNullOrBlank()) {
+                    if (showTitleOverlay) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TvTextPrimary.copy(alpha = 0.94f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 10.dp, end = 10.dp, bottom = 26.dp)
                         )
-                )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = if (progressFraction != null) 7.dp else 0.dp)
+                            .clip(RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp))
+                            .background(TvBadgeRed)
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = bottomCenterBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
 
                 if (isFocused) {
-                    // Crisp top specular edge rim when focused on 4K TV
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(1.dp)
                             .align(Alignment.TopCenter)
-                            .background(Color.White.copy(alpha = 0.65f))
+                            .background(Color.White.copy(alpha = 0.72f))
                     )
                 }
 
                 if (progressFraction != null && progressFraction > 0f) {
                     LinearProgressIndicator(
                         progress = { progressFraction.coerceIn(0f, 1f) },
-                        color = TvCrimson,
+                        color = TvBadgeRed,
                         trackColor = Color.White.copy(alpha = 0.25f),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -286,7 +332,7 @@ fun MediaPosterCard(
                 }
             }
         }
-        if (!subtitle.isNullOrBlank()) {
+        if (showSubtitleBelow && !subtitle.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
@@ -528,7 +574,8 @@ fun TvCategoryChip(
 fun SectionHeader(
     title: String,
     trailingText: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showAccentBar: Boolean = false
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -537,18 +584,21 @@ fun SectionHeader(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(18.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(TvCrimson)
-            )
+            if (showAccentBar) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(TvBadgeRed)
+                )
+            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
                 color = TvTextPrimary
             )
         }
@@ -556,14 +606,44 @@ fun SectionHeader(
             Text(
                 text = trailingText,
                 style = MaterialTheme.typography.labelMedium,
-                color = TvTextSecondary,
-                modifier = Modifier
-                    .clip(PillShape)
-                    .background(TvSurfaceElevated)
-                    .border(0.75.dp, TvCardBorder, PillShape)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                color = TvTextMuted,
+                maxLines = 1
             )
         }
+    }
+}
+
+/**
+ * Shared atmospheric twilight mountain backdrop fading seamlessly into obsidian black.
+ */
+@Composable
+fun TvAtmosphericBackdrop(
+    modifier: Modifier = Modifier,
+    height: Dp = 300.dp
+) {
+    val previewPainter = if (LocalInspectionMode.current) {
+        painterResource(R.drawable.img_tv_home_backdrop_1798161991534)
+    } else {
+        null
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+    ) {
+        AsyncImage(
+            model = R.drawable.img_tv_home_backdrop_1798161991534,
+            contentDescription = null,
+            placeholder = previewPainter,
+            error = previewPainter,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(SharedBackdropScrimBrush)
+        )
     }
 }
 

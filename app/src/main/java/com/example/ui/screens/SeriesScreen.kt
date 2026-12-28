@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,11 +15,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -28,13 +32,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,7 +56,10 @@ import com.example.data.repository.XtreamRepository
 import com.example.ui.components.ChannelLogoTile
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MediaPosterCard
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.TvAtmosphericBackdrop
 import com.example.ui.components.TvCategoryChip
+import com.example.ui.theme.TvBadgeRed
 import com.example.ui.theme.TvCardBorder
 import com.example.ui.theme.TvObsidian
 import com.example.ui.theme.TvSurfaceElevated
@@ -70,9 +81,14 @@ fun SeriesScreen(
     onOpenSeries: (SeriesItem) -> Unit,
     onToggleFavorite: (SeriesItem) -> Unit,
     precomputedChannelGroups: List<SerialChannelGroup>? = null,
+    customStreamName: String = "",
+    customStreamUrl: String = "",
+    onSaveCustomStream: (name: String, normalizedUrl: String) -> Unit = { _, _ -> },
+    onPlayCustomStream: (name: String, url: String) -> Unit = { _, _ -> },
     firstContentFocusRequester: FocusRequester? = null,
     topNavFocusRequester: FocusRequester? = null
 ) {
+    var showAddStreamDialog by remember { mutableStateOf(false) }
     // Return smoothly from inside a channel box back to the Popular Channels box grid
     BackHandler(enabled = selectedChannelId != null) {
         onSelectChannel(null)
@@ -98,14 +114,25 @@ fun SeriesScreen(
         if (selectedChannelId == null) null else channelGroups.firstOrNull { it.brand.id == selectedChannelId }
     }
 
-    Column(
+    val recentlyAddedLabel = stringResource(R.string.badge_recently_added)
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(TvObsidian)
-            .navigationBarsPadding()
-            .padding(top = 86.dp)
     ) {
-        if (activeChannelGroup != null) {
+        TvAtmosphericBackdrop(
+            height = 290.dp,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(top = 66.dp)
+        ) {
+            if (activeChannelGroup != null) {
             // Inside selected channel box — show all serials belonging to that channel
             Row(
                 modifier = Modifier
@@ -166,23 +193,28 @@ fun SeriesScreen(
             Spacer(modifier = Modifier.height(14.dp))
 
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 152.dp),
+                columns = GridCells.Adaptive(minSize = 198.dp),
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(activeChannelGroup.series, key = { it.seriesId }, contentType = { "series_poster_card" }) { series ->
+                itemsIndexed(
+                    items = activeChannelGroup.series,
+                    key = { _, s -> s.seriesId },
+                    contentType = { _, _ -> "series_widescreen_card" }
+                ) { index, series ->
                     val isFav = XtreamRepository.compositeKey(ContentType.SERIES, series.seriesId) in favoriteKeys
                     MediaPosterCard(
                         title = series.name,
-                        subtitle = series.genre.ifBlank { series.categoryName },
-                        imageUrl = series.coverUrl ?: series.backdropUrl,
-                        badgeText = series.rating.takeIf { it.isNotBlank() }?.let { "★ $it" },
-                        aspectRatio = 2f / 3f,
-                        cardWidth = 160.dp,
+                        subtitle = null,
+                        imageUrl = series.backdropUrl ?: series.coverUrl,
+                        bottomCenterBadge = if (index < 4) recentlyAddedLabel else null,
+                        aspectRatio = 16f / 9f,
+                        cardWidth = 212.dp,
                         fallbackIcon = Icons.Filled.Tv,
                         isFavorite = isFav,
+                        showSubtitleBelow = false,
                         onFavoriteClick = { onToggleFavorite(series) },
                         testTag = "series_card_${series.seriesId}",
                         onClick = { onOpenSeries(series) }
@@ -282,8 +314,60 @@ fun SeriesScreen(
                             onClick = { onSelectChannel(group.brand.id) }
                         )
                     }
+                    item(key = "series_direct_stream_row", span = { GridItemSpan(maxLineSpan) }) {
+                        Column(
+                            modifier = Modifier.padding(top = 10.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SectionHeader(
+                                title = stringResource(R.string.section_serial_websites),
+                                trailingText = "In-App Player"
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (customStreamUrl.isNotBlank()) {
+                                    item(key = "auth_stream_saved", contentType = "serial_stream_card") {
+                                        CustomSerialStreamCard(
+                                            stream = SerialStreamItem(
+                                                id = "auth_custom_saved",
+                                                name = customStreamName.ifBlank { "My Serial Stream" },
+                                                subtitle = customStreamUrl.substringAfter("://").substringBefore('/'),
+                                                tag = "DIRECT STREAM",
+                                                streamUrl = customStreamUrl,
+                                                bgStart = Color(0xFF331B2E),
+                                                bgEnd = Color(0xFF1A0D18),
+                                                accent = TvBadgeRed
+                                            ),
+                                            onEditClick = { showAddStreamDialog = true },
+                                            onClick = {
+                                                onPlayCustomStream(
+                                                    customStreamName.ifBlank { "My Serial Stream" },
+                                                    customStreamUrl
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                                item(key = "auth_stream_add", contentType = "serial_stream_add") {
+                                    AddSerialStreamCard(onClick = { showAddStreamDialog = true })
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+        }
+    }
+
+    if (showAddStreamDialog) {
+        CustomSerialStreamDialog(
+            initialName = customStreamName,
+            initialUrl = customStreamUrl,
+            onSaveAndPlay = { name, normalizedUrl ->
+                showAddStreamDialog = false
+                onSaveCustomStream(name, normalizedUrl)
+            },
+            onDismiss = { showAddStreamDialog = false }
+        )
     }
 }

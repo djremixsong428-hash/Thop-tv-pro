@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,9 +44,12 @@ import com.example.ui.DetailUiState
 import com.example.ui.components.ChannelLogoTile
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.TvActionButton
+import com.example.ui.components.TvAtmosphericBackdrop
 import com.example.ui.components.TvFocusableCard
 import com.example.ui.theme.TvCardBorder
 import com.example.ui.theme.TvCrimson
+import com.example.ui.theme.TvGlassBarBg
+import com.example.ui.theme.TvGlassBorder
 import com.example.ui.theme.TvObsidian
 import com.example.ui.theme.TvSurface
 import com.example.ui.theme.TvTextMuted
@@ -82,23 +86,33 @@ fun CatchUpTvScreen(
         return
     }
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(TvObsidian)
-            .navigationBarsPadding()
-            .padding(top = 86.dp, start = 20.dp, end = 20.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Left channels list
-        Column(
+        TvAtmosphericBackdrop(
+            height = 280.dp,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+        Row(
             modifier = Modifier
-                .width(290.dp)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(16.dp))
-                .background(TvSurface)
-                .padding(12.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(top = 66.dp, start = 20.dp, end = 20.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            // Left frosted glass channels list
+            Column(
+                modifier = Modifier
+                    .width(290.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(TvGlassBarBg)
+                    .border(1.dp, TvGlassBorder, RoundedCornerShape(16.dp))
+                    .padding(12.dp)
+            ) {
             Text(
                 text = if (channels.any { it.tvArchive }) "Archive Channels" else "EPG Channels",
                 style = MaterialTheme.typography.titleMedium,
@@ -154,13 +168,14 @@ fun CatchUpTvScreen(
             }
         }
 
-        // Right EPG schedule & playback panel
+        // Right frosted glass EPG schedule & playback panel
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(16.dp))
-                .background(TvSurface)
+                .background(TvGlassBarBg)
+                .border(1.dp, TvGlassBorder, RoundedCornerShape(16.dp))
                 .padding(20.dp)
         ) {
             if (selectedChannel != null) {
@@ -302,6 +317,7 @@ fun CatchUpTvScreen(
                     }
                 }
             }
+        }
         }
     }
 }

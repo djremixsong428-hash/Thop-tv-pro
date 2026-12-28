@@ -29,9 +29,13 @@ import com.example.data.local.DevicePerformanceProfile
 import com.example.data.model.LiveChannel
 import com.example.data.model.MovieItem
 import com.example.data.model.SeriesItem
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.Alignment
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MediaPosterCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.TvAtmosphericBackdrop
 import com.example.ui.theme.TvObsidian
 import com.example.ui.theme.TvTextPrimary
 import com.example.ui.theme.TvTextSecondary
@@ -57,122 +61,133 @@ fun CuratedSectionScreen(
     val visibleMovies = remember(movies, rowCap) { movies.take(rowCap) }
     val visibleSeries = remember(series, rowCap) { series.take(rowCap) }
 
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(TvObsidian)
-            .navigationBarsPadding(),
-        contentPadding = PaddingValues(top = 92.dp, bottom = 36.dp)
     ) {
-        item(key = "header") {
-            Column(modifier = Modifier.padding(horizontal = 24.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = TvTextPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TvTextSecondary
-                )
-            }
-            Spacer(modifier = Modifier.height(22.dp))
-        }
+        TvAtmosphericBackdrop(
+            height = 300.dp,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
 
-        if (liveChannels.isNotEmpty()) {
-            item(key = "curated_live", contentType = "curated_row") {
-                SectionHeader(
-                    title = "Live $title Channels",
-                    trailingText = "${liveChannels.size} channels",
-                    modifier = Modifier.padding(horizontal = 24.dp)
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(visibleLive, key = { "cl_${it.streamId}" }, contentType = { "landscape_card" }) { ch ->
-                        MediaPosterCard(
-                            title = ch.name,
-                            subtitle = ch.categoryName,
-                            imageUrl = ch.iconUrl,
-                            badgeText = "LIVE",
-                            isLive = true,
-                            cardWidth = 200.dp,
-                            fallbackIcon = Icons.Filled.LiveTv,
-                            onClick = { onPlayLive(ch, liveChannels) }
-                        )
-                    }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(top = 68.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            item(key = "header") {
+                Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = TvTextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TvTextSecondary
+                    )
                 }
-                Spacer(modifier = Modifier.height(24.dp))
             }
-        }
 
-        if (movies.isNotEmpty()) {
-            item(key = "curated_movies", contentType = "curated_row") {
-                SectionHeader(
-                    title = "$title Movies",
-                    trailingText = "${movies.size} movies",
-                    modifier = Modifier.padding(horizontal = 24.dp)
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(visibleMovies, key = { "cm_${it.streamId}" }, contentType = { "portrait_card" }) { movie ->
-                        MediaPosterCard(
-                            title = movie.name,
-                            subtitle = movie.year ?: movie.categoryName,
-                            imageUrl = movie.posterUrl ?: movie.backdropUrl,
-                            badgeText = movie.rating?.let { "★ $it" },
-                            aspectRatio = 2f / 3f,
-                            cardWidth = 158.dp,
-                            fallbackIcon = Icons.Filled.Movie,
-                            onClick = { onOpenMovie(movie) }
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(24.dp))
-            }
-        }
-
-        if (series.isNotEmpty()) {
-            item(key = "curated_series", contentType = "curated_row") {
-                SectionHeader(
-                    title = "$title Shows",
-                    trailingText = "${series.size} shows",
-                    modifier = Modifier.padding(horizontal = 24.dp)
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(visibleSeries, key = { "cs_${it.seriesId}" }, contentType = { "portrait_card" }) { item ->
-                        MediaPosterCard(
-                            title = item.name,
-                            subtitle = item.genre.ifBlank { item.categoryName },
-                            imageUrl = item.coverUrl ?: item.backdropUrl,
-                            aspectRatio = 2f / 3f,
-                            cardWidth = 158.dp,
-                            fallbackIcon = Icons.Filled.Tv,
-                            onClick = { onOpenSeries(item) }
-                        )
+            if (liveChannels.isNotEmpty()) {
+                item(key = "curated_live", contentType = "curated_row") {
+                    SectionHeader(
+                        title = "Live $title Channels",
+                        trailingText = "${liveChannels.size} channels",
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(visibleLive, key = { "cl_${it.streamId}" }, contentType = { "landscape_card" }) { ch ->
+                            MediaPosterCard(
+                                title = ch.name,
+                                subtitle = null,
+                                imageUrl = ch.iconUrl,
+                                badgeText = "LIVE",
+                                isLive = true,
+                                cardWidth = 204.dp,
+                                showSubtitleBelow = false,
+                                fallbackIcon = Icons.Filled.LiveTv,
+                                onClick = { onPlayLive(ch, liveChannels) }
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        if (liveChannels.isEmpty() && movies.isEmpty() && series.isEmpty()) {
-            item(key = "curated_empty") {
-                EmptyStatePanel(
-                    icon = icon,
-                    title = "No $title Titles Found",
-                    subtitle = stringResource(R.string.empty_category_body)
-                )
+            if (movies.isNotEmpty()) {
+                item(key = "curated_movies", contentType = "curated_row") {
+                    SectionHeader(
+                        title = "$title Movies",
+                        trailingText = "${movies.size} movies",
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(visibleMovies, key = { "cm_${it.streamId}" }, contentType = { "widescreen_card" }) { movie ->
+                            MediaPosterCard(
+                                title = movie.name,
+                                subtitle = null,
+                                imageUrl = movie.backdropUrl ?: movie.posterUrl,
+                                aspectRatio = 16f / 9f,
+                                cardWidth = 208.dp,
+                                showSubtitleBelow = false,
+                                fallbackIcon = Icons.Filled.Movie,
+                                onClick = { onOpenMovie(movie) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (series.isNotEmpty()) {
+                item(key = "curated_series", contentType = "curated_row") {
+                    SectionHeader(
+                        title = "$title Shows",
+                        trailingText = "${series.size} shows",
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(visibleSeries, key = { "cs_${it.seriesId}" }, contentType = { "widescreen_card" }) { item ->
+                            MediaPosterCard(
+                                title = item.name,
+                                subtitle = null,
+                                imageUrl = item.backdropUrl ?: item.coverUrl,
+                                aspectRatio = 16f / 9f,
+                                cardWidth = 208.dp,
+                                showSubtitleBelow = false,
+                                fallbackIcon = Icons.Filled.Tv,
+                                onClick = { onOpenSeries(item) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (liveChannels.isEmpty() && movies.isEmpty() && series.isEmpty()) {
+                item(key = "curated_empty") {
+                    EmptyStatePanel(
+                        icon = icon,
+                        title = "No $title Titles Found",
+                        subtitle = stringResource(R.string.empty_category_body)
+                    )
+                }
             }
         }
     }

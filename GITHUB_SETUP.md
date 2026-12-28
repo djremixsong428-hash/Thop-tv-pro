@@ -25,6 +25,16 @@ Encode it to Base64 (single line):
 - **Windows PowerShell:** `[Convert]::ToBase64String([IO.File]::ReadAllBytes("my-upload-key.jks")) | Set-Clipboard`
 
 In your GitHub repository go to **Settings → Secrets and variables → Actions → New repository secret** and add:
+
+**For in-place debug APK updates (no uninstall / no package conflict):**
+- `DEBUG_KEYSTORE_BASE64` — copy the contents of `debug.keystore.base64` from the AI Studio file explorer (never commit private keystores to the public repo)
+
+**For automatic login on fresh APK installs (optional):**
+- `STARSHARE_SERVER_URL` — your Xtream Codes / Starshare server URL
+- `STARSHARE_USERNAME` — your provider username
+- `STARSHARE_PASSWORD` — your provider password
+
+**For signed Release APKs (`release-apk.yml`):**
 - `RELEASE_KEYSTORE_BASE64` — the Base64 keystore string above
 - `RELEASE_STORE_PASSWORD` — your keystore password
 - `RELEASE_KEY_PASSWORD` — your key password

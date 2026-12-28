@@ -13,6 +13,8 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.DevicePerformanceProfile
 import com.example.data.local.LocalCatalogCache
 import com.example.data.remote.XtreamApiService
+import com.example.data.remote.AuthorizedMoviesFeedRepository
+import com.example.data.remote.ZdkSerialsRepository
 import com.example.data.repository.XtreamRepository
 import com.example.data.security.CredentialStore
 import com.example.data.update.AppUpdateManager
@@ -130,12 +132,33 @@ class AppContainer(application: Application) {
     private val credentialStore = CredentialStore(application)
     val preferences = AppPreferences(application)
     val appUpdateManager: AppUpdateManager by lazy { AppUpdateManager(application, okHttpClient) }
+    @Volatile
+    private var zdkRepoInitialized = false
+    val zdkSerialsRepository: ZdkSerialsRepository by lazy {
+        zdkRepoInitialized = true
+        ZdkSerialsRepository(application, okHttpClient)
+    }
+
+    @Volatile
+    private var moviesFeedRepoInitialized = false
+    val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository by lazy {
+        moviesFeedRepoInitialized = true
+        AuthorizedMoviesFeedRepository(application, okHttpClient)
+    }
+
     private val catalogCache = LocalCatalogCache(application)
     private val database: AppDatabase = Room.databaseBuilder(
         application,
         AppDatabase::class.java,
         "my_android_tv.db"
-    ).fallbackToDestructiveMigration(dropAllTables = true).build()
+    )
+        .addMigrations(AppDatabase.MIGRATION_1_2)
+        .fallbackToDestructiveMigration(dropAllTables = true)
+        .build()
+
+    val importedSerialsRepository: com.example.data.remote.ImportedSerialsRepository by lazy {
+        com.example.data.remote.ImportedSerialsRepository(database.importedSerialDao())
+    }
 
     val repository: XtreamRepository = XtreamRepository(
         apiService = apiService,
@@ -148,6 +171,12 @@ class AppContainer(application: Application) {
     private val isEvictingPool = AtomicBoolean(false)
 
     fun trimIdleResources() {
+        if (zdkRepoInitialized) {
+            runCatching { zdkSerialsRepository.trimMemoryCache() }
+        }
+        if (moviesFeedRepoInitialized) {
+            runCatching { authorizedMoviesFeedRepository.trimMemoryCache() }
+        }
         // evictAll() closes SSL sockets synchronously; must run off the main thread to avoid NetworkOnMainThreadException.
         if (!isEvictingPool.compareAndSet(false, true)) return
         runCatching {

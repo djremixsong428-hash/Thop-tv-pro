@@ -39,6 +39,22 @@ class AppPreferences(private val context: Context) {
         prefs[KEY_UPDATE_FEED_URL].orEmpty()
     }
 
+    val customSerialWebsiteName: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_CUSTOM_SERIAL_WEB_NAME].orEmpty()
+    }
+
+    val customSerialWebsiteUrl: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_CUSTOM_SERIAL_WEB_URL].orEmpty()
+    }
+
+    val zdkApiUrl: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_ZDK_API_URL].orEmpty()
+    }
+
+    val authorizedMoviesFeedUrl: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_AUTHORIZED_MOVIES_FEED_URL].orEmpty()
+    }
+
     val dismissedUpdateVersionCode: Flow<Int> = context.settingsDataStore.data.map { prefs ->
         prefs[KEY_DISMISSED_UPDATE_CODE] ?: 0
     }
@@ -86,6 +102,25 @@ class AppPreferences(private val context: Context) {
     suspend fun setUpdateFeedUrl(url: String) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_UPDATE_FEED_URL] = url.trim()
+        }
+    }
+
+    suspend fun setCustomSerialWebsite(name: String, url: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_CUSTOM_SERIAL_WEB_NAME] = name.trim()
+            prefs[KEY_CUSTOM_SERIAL_WEB_URL] = url.trim()
+        }
+    }
+
+    suspend fun setZdkApiUrl(url: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_ZDK_API_URL] = url.trim()
+        }
+    }
+
+    suspend fun setAuthorizedMoviesFeedUrl(url: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_AUTHORIZED_MOVIES_FEED_URL] = url.trim()
         }
     }
 
@@ -148,6 +183,10 @@ class AppPreferences(private val context: Context) {
         private val KEY_LAST_SERVER_URL = stringPreferencesKey("last_saved_server_url")
         private val KEY_LAST_USERNAME = stringPreferencesKey("last_saved_username")
         private val KEY_UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
+        private val KEY_CUSTOM_SERIAL_WEB_NAME = stringPreferencesKey("custom_serial_web_name")
+        private val KEY_CUSTOM_SERIAL_WEB_URL = stringPreferencesKey("custom_serial_web_url")
+        private val KEY_ZDK_API_URL = stringPreferencesKey("zdk_authorized_api_url")
+        private val KEY_AUTHORIZED_MOVIES_FEED_URL = stringPreferencesKey("authorized_movies_feed_url")
         private val KEY_DISMISSED_UPDATE_CODE = intPreferencesKey("dismissed_update_version_code")
         private val KEY_LAST_CATALOG_SYNC_MS = longPreferencesKey("last_catalog_sync_ms")
         private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
