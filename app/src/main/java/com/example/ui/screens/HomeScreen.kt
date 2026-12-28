@@ -55,6 +55,7 @@ import com.example.ui.components.MediaPosterCard
 import com.example.ui.components.ReleaseSummaryCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TvActionButton
+import com.example.ui.components.TvHeroBanner
 import com.example.ui.components.contentTypeIcon
 import com.example.ui.theme.TvObsidian
 
@@ -158,106 +159,127 @@ fun HomeScreen(
         null
     }
 
+    val moviesRowFocusRequester = remember { FocusRequester() }
+    val seeAllLabel = stringResource(R.string.action_see_all)
+    val moviesFeatured = remember(snapshot.movies, rowLimit) {
+        snapshot.movies.take(rowLimit)
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(TvObsidian)
     ) {
-        val backdropHeight = (maxHeight * 0.56f).coerceIn(220.dp, 380.dp)
-        val cardWidth = if (maxWidth >= 900.dp) 216.dp else 198.dp
-
-        // Atmospheric twilight mountain backdrop fading into pure obsidian behind the top rows
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(backdropHeight)
-                .align(Alignment.TopCenter)
-        ) {
-            AsyncImage(
-                model = R.drawable.img_tv_home_backdrop_1798161991534,
-                contentDescription = null,
-                placeholder = previewBackdrop,
-                error = previewBackdrop,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(HomeBackdropScrimBrush)
-            )
-        }
+        val heroHeight = (maxHeight * 0.48f).coerceIn(200.dp, 344.dp)
+        val cardWidth = ((maxWidth - 48.dp - 50.dp) / 5.65f).coerceIn(136.dp, 212.dp)
 
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
                 .navigationBarsPadding(),
-            contentPadding = PaddingValues(top = 64.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            contentPadding = PaddingValues(bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Quick Navigation Row: Live TV, Movies & TV Serials immediately visible on Home screen
-            if (onSelectTab != null) {
-                item(key = "home_quick_nav_row", contentType = "quick_actions") {
-                    FlowRow(
+            // Full-bleed featured hero banner driven strictly by real catalog heroItems
+            if (heroItems.isNotEmpty()) {
+                item(key = "home_hero_banner", contentType = "hero") {
+                    TvHeroBanner(
+                        items = heroItems,
+                        onPlay = onPlayHero,
+                        onMoreInfo = onHeroInfo,
+                        height = heroHeight,
+                        isScreenActive = isScreenActive,
+                        firstContentFocusRequester = firstContentFocusRequester,
+                        topNavFocusRequester = topNavFocusRequester,
+                        downFocusRequester = moviesRowFocusRequester
+                    )
+                }
+            } else {
+                item(key = "home_hero_spacer") {
+                    Spacer(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .statusBarsPadding()
+                            .height(68.dp)
+                    )
+                }
+            }
+
+            // Row 1: Movies (visible directly below the hero banner)
+            if (moviesFeatured.isNotEmpty()) {
+                item(key = "home_movies_primary_row", contentType = "row") {
+                    SectionHeader(
+                        title = stringResource(R.string.nav_movies),
+                        icon = Icons.Filled.Movie,
+                        trailingText = seeAllLabel,
+                        onSeeAllClick = if (onSelectTab != null) {
+                            { onSelectTab(TopNavTab.MOVIES) }
+                        } else null,
+                        seeAllTestTag = "home_movies_see_all",
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        TvActionButton(
-                            label = stringResource(R.string.nav_live_short),
-                            icon = Icons.Filled.LiveTv,
-                            isPrimary = false,
-                            onClick = { onSelectTab(TopNavTab.DIGITAL_TV) },
-                            modifier = Modifier
-                                .then(
-                                    if (firstContentFocusRequester != null) {
-                                        Modifier.focusRequester(firstContentFocusRequester)
-                                    } else Modifier
+                        itemsIndexed(
+                            items = moviesFeatured,
+                            key = { _, m -> "hm_${m.streamId}" },
+                            contentType = { _, _ -> "widescreen_card" }
+                        ) { index, movie ->
+                            val favKey = XtreamRepository.compositeKey(ContentType.MOVIE, movie.streamId)
+                            val focusMod = if (index == 0) {
+                                Modifier
+                                    .focusRequester(moviesRowFocusRequester)
+                                    .then(
+                                        if (heroItems.isEmpty() && firstContentFocusRequester != null) {
+                                            Modifier.focusRequester(firstContentFocusRequester)
+                                        } else Modifier
+                                    )
+                            } else Modifier
+                            Box(modifier = focusMod) {
+                                MediaPosterCard(
+                                    title = movie.name,
+                                    subtitle = null,
+                                    imageUrl = movie.backdropUrl ?: movie.posterUrl,
+                                    cardWidth = cardWidth,
+                                    aspectRatio = 16f / 9f,
+                                    fallbackIcon = Icons.Filled.Movie,
+                                    isFavorite = favKey in favoriteKeys,
+                                    showSubtitleBelow = false,
+                                    showFavoriteOnlyWhenFocused = true,
+                                    cornerRadius = 10.dp,
+                                    onFavoriteClick = {
+                                        onToggleFavorite(
+                                            movie.streamId, ContentType.MOVIE, movie.name,
+                                            movie.categoryName, movie.posterUrl, movie.containerExtension, movie.categoryId
+                                        )
+                                    },
+                                    testTag = "home_primary_movie_card",
+                                    onClick = { onOpenMovie(movie) }
                                 )
-                                .focusProperties {
-                                    if (topNavFocusRequester != null) up = topNavFocusRequester
-                                },
-                            testTag = "home_open_live_tv_button"
-                        )
-                        TvActionButton(
-                            label = stringResource(R.string.nav_movies),
-                            icon = Icons.Filled.Movie,
-                            isPrimary = false,
-                            onClick = { onSelectTab(TopNavTab.MOVIES) },
-                            modifier = Modifier.focusProperties {
-                                if (topNavFocusRequester != null) up = topNavFocusRequester
-                            },
-                            testTag = "home_open_movies_button"
-                        )
-                        TvActionButton(
-                            label = stringResource(R.string.nav_tv_serials),
-                            icon = Icons.Filled.Tv,
-                            isPrimary = true,
-                            onClick = { onSelectTab(TopNavTab.ZDK_SERIALS) },
-                            modifier = Modifier.focusProperties {
-                                if (topNavFocusRequester != null) up = topNavFocusRequester
-                            },
-                            testTag = "home_open_tv_serials_button"
-                        )
+                            }
+                        }
                     }
                 }
             }
 
-            // Row 1: Trending Series (immediately visible under the floating glass top bar)
+            // Row 2: TV Serials (visible right below Movies)
             if (trendingSeries.isNotEmpty()) {
                 item(key = "trending_series_row", contentType = "row") {
                     SectionHeader(
-                        title = stringResource(R.string.section_trending_series),
+                        title = stringResource(R.string.nav_tv_serials),
+                        icon = Icons.Filled.Tv,
+                        trailingText = seeAllLabel,
+                        onSeeAllClick = if (onSelectTab != null) {
+                            { onSelectTab(TopNavTab.ZDK_SERIALS) }
+                        } else null,
+                        seeAllTestTag = "home_serials_see_all",
                         modifier = Modifier.padding(horizontal = 24.dp)
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         itemsIndexed(
                             items = trendingSeries,
@@ -290,6 +312,8 @@ fun HomeScreen(
                                     fallbackIcon = Icons.Filled.Tv,
                                     isFavorite = favKey in favoriteKeys,
                                     showSubtitleBelow = false,
+                                    showFavoriteOnlyWhenFocused = true,
+                                    cornerRadius = 10.dp,
                                     onFavoriteClick = {
                                         onToggleFavorite(
                                             series.seriesId, ContentType.SERIES, series.name,
@@ -458,7 +482,12 @@ fun HomeScreen(
                 item(key = "live_row", contentType = "row") {
                     SectionHeader(
                         title = stringResource(R.string.section_live_channels),
-                        trailingText = "${snapshot.liveChannels.size} Channels",
+                        icon = Icons.Filled.LiveTv,
+                        trailingText = seeAllLabel,
+                        onSeeAllClick = if (onSelectTab != null) {
+                            { onSelectTab(TopNavTab.DIGITAL_TV) }
+                        } else null,
+                        seeAllTestTag = "home_live_see_all",
                         modifier = Modifier.padding(horizontal = 24.dp)
                     )
                     Spacer(modifier = Modifier.height(10.dp))

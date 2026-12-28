@@ -318,31 +318,43 @@ private fun MyAndroidTvApp(
                 !isAuthenticated -> {
                     val guestHostContext = LocalContext.current
                     when (uiState.selectedTab) {
-                        TopNavTab.FOR_YOU -> GuestHomeScreen(
-                            isStarshareConfigured = uiState.isStarshareConfigured,
-                            hasSavedCredentials = uiState.hasSavedCredentials,
-                            isConnecting = authState is AuthUiState.Connecting,
-                            errorMessage = (authState as? AuthUiState.Guest)?.errorMessage,
-                            updateState = uiState.updateState,
-                            connectedGitHubRepo = uiState.connectedGitHubRepo,
-                            isUpdateConfigured = uiState.updateFeedUrl.isNotBlank(),
-                            onSelectTab = viewModel::selectTab,
-                            onPlayLive = viewModel::playLiveChannel,
-                            onConnectStarshare = viewModel::connectStarshare,
-                            onAutoLoginNow = viewModel::autoLoginNow,
-                            onOpenConnect = viewModel::openConnectOverlay,
-                            customWebsiteName = customSerialWebsiteName,
-                            customWebsiteUrl = customSerialWebsiteUrl,
-                            onSaveCustomWebsite = viewModel::saveCustomSerialWebsite,
-                            onPlayCustomStream = viewModel::playCustomSerialStream,
-                            onDownloadApk = { viewModel.downloadLatestApk(guestHostContext) },
-                            onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
-                            onOpenGitHubSettings = viewModel::openGitHubSettings,
-                            onCopyDownloadLink = viewModel::copyApkDownloadLink,
-                            onOpenDownloadLink = { url -> viewModel.openReleaseExternalUrl(url, guestHostContext) },
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester
-                        )
+                        TopNavTab.FOR_YOU -> {
+                            val loadedAuthMovies = (authorizedMoviesUiState.loadState as? com.example.data.model.AuthorizedMoviesFeedState.Loaded)
+                                ?.movies
+                                .orEmpty()
+                            GuestHomeScreen(
+                                isStarshareConfigured = uiState.isStarshareConfigured,
+                                hasSavedCredentials = uiState.hasSavedCredentials,
+                                isConnecting = authState is AuthUiState.Connecting,
+                                errorMessage = (authState as? AuthUiState.Guest)?.errorMessage,
+                                updateState = uiState.updateState,
+                                connectedGitHubRepo = uiState.connectedGitHubRepo,
+                                isUpdateConfigured = uiState.updateFeedUrl.isNotBlank(),
+                                authorizedMovies = loadedAuthMovies,
+                                importedSerials = zdkUiState.importedSerials,
+                                onOpenAuthorizedMovie = viewModel::openAuthorizedMovie,
+                                onOpenImportedSerial = { serial ->
+                                    viewModel.selectTab(TopNavTab.ZDK_SERIALS)
+                                    viewModel.openZdkSerial(serial)
+                                },
+                                onSelectTab = viewModel::selectTab,
+                                onPlayLive = viewModel::playLiveChannel,
+                                onConnectStarshare = viewModel::connectStarshare,
+                                onAutoLoginNow = viewModel::autoLoginNow,
+                                onOpenConnect = viewModel::openConnectOverlay,
+                                customWebsiteName = customSerialWebsiteName,
+                                customWebsiteUrl = customSerialWebsiteUrl,
+                                onSaveCustomWebsite = viewModel::saveCustomSerialWebsite,
+                                onPlayCustomStream = viewModel::playCustomSerialStream,
+                                onDownloadApk = { viewModel.downloadLatestApk(guestHostContext) },
+                                onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
+                                onOpenGitHubSettings = viewModel::openGitHubSettings,
+                                onCopyDownloadLink = viewModel::copyApkDownloadLink,
+                                onOpenDownloadLink = { url -> viewModel.openReleaseExternalUrl(url, guestHostContext) },
+                                firstContentFocusRequester = contentFocusRequester,
+                                topNavFocusRequester = topNavFocusRequester
+                            )
+                        }
                         TopNavTab.DIGITAL_TV -> LiveTvScreen(
                             categories = emptyList(),
                             channels = com.example.data.local.BuiltInChannels.liveChannels,

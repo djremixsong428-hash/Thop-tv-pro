@@ -32,6 +32,7 @@ import com.example.data.local.AppPreferences
 import com.example.data.remote.AuthorizedMoviesFeedRepository
 import com.example.data.remote.ImportedSerialsRepository
 import com.example.data.remote.ZdkSerialsRepository
+import com.example.data.repository.CatalogSection
 import com.example.data.repository.CatalogSnapshot
 import com.example.data.repository.XtreamRepository
 import com.example.data.update.AppUpdateInfo
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -76,7 +78,7 @@ sealed interface DetailUiState<out T> {
 }
 
 data class TvAppUiState(
-    val authState: AuthUiState = AuthUiState.Checking,
+    val authState: AuthUiState = AuthUiState.Guest(),
     val catalogState: CatalogUiState = CatalogUiState.Idle,
     val selectedTab: TopNavTab = TopNavTab.FOR_YOU,
     val selectedLiveCategoryId: String? = null,
@@ -198,7 +200,10 @@ class MainViewModel(
         )
 
     private var activeCredentials: XtreamCredentials? = null
+    private var authJob: Job? = null
     private var catalogJob: Job? = null
+    private val sectionJobs: MutableMap<CatalogSection, Job> = mutableMapOf()
+    private val loadedSections: MutableSet<CatalogSection> = mutableSetOf()
     private var updateLoopJob: Job? = null
     private var lastAutoUpdateCheckMs: Long = 0L
     private var lastCatalogSyncAttemptMs: Long = 0L
@@ -213,17 +218,19 @@ class MainViewModel(
     private fun observeImportedSerials() {
         val repo = importedSerialsRepository ?: return
         viewModelScope.launch {
-            repo.observeSerials().collect { imported ->
-                _zdkUiState.update { state ->
-                    val updatedSelected = state.selectedSerial?.let { sel ->
-                        if (sel.isImported) imported.firstOrNull { it.id == sel.id } else sel
+            repo.observeSerials()
+                .flowOn(Dispatchers.IO)
+                .collect { imported ->
+                    _zdkUiState.update { state ->
+                        val updatedSelected = state.selectedSerial?.let { sel ->
+                            if (sel.isImported) imported.firstOrNull { it.id == sel.id } else sel
+                        }
+                        state.copy(
+                            importedSerials = imported,
+                            selectedSerial = updatedSelected
+                        )
                     }
-                    state.copy(
-                        importedSerials = imported,
-                        selectedSerial = updatedSelected
-                    )
                 }
-            }
         }
     }
 
@@ -326,6 +333,10 @@ class MainViewModel(
 
     override fun onCleared() {
         updateLoopJob?.cancel()
+        authJob?.cancel()
+        catalogJob?.cancel()
+        sectionJobs.values.forEach { it.cancel() }
+        sectionJobs.clear()
         super.onCleared()
     }
 
@@ -664,7 +675,8 @@ class MainViewModel(
     }
 
     private fun restoreSession() {
-        viewModelScope.launch {
+        authJob?.cancel()
+        authJob = viewModelScope.launch {
             val starshareCreds = starshareCredentialsFromSecrets()
             val saved = withContext(Dispatchers.IO) { repository.getSavedCredentials() }
             val autoLogin = appPreferences?.autoLoginEnabled?.first() ?: true
@@ -688,98 +700,113 @@ class MainViewModel(
             }
 
             val targetCreds = saved ?: starshareCreds
-            if (!autoLogin) {
-                _uiState.update { it.copy(authState = AuthUiState.Guest(), showConnectOverlay = false) }
+            if (!autoLogin || targetCreds == null) {
                 return@launch
             }
 
-            if (targetCreds != null) {
-                val label = if (starshareCreds != null &&
-                    targetCreds.serverUrl.equals(starshareCreds.serverUrl.trimEnd('/'), ignoreCase = true)
-                ) "Starshare" else "Xtream Codes"
+            val label = if (starshareCreds != null &&
+                targetCreds.serverUrl.equals(starshareCreds.serverUrl.trimEnd('/'), ignoreCase = true)
+            ) "Starshare" else "Xtream Codes"
 
-                // Cache-first instant cold start: render cached Hindi/Marathi Home BEFORE waiting for remote auth HTTP
-                val cached = repository.loadCachedCatalog()
-                if (cached != null && (cached.liveChannels.isNotEmpty() || cached.movies.isNotEmpty() || cached.series.isNotEmpty())) {
-                    activeCredentials = targetCreds
-                    val mergedCached = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(cached)
-                    val derived = withContext(Dispatchers.Default) { buildDerivedCatalogData(mergedCached) }
-                    val firstCatchUp = mergedCached.liveChannels.firstOrNull { it.tvArchive }
-                        ?: mergedCached.liveChannels.firstOrNull()
-                    val placeholderAccount = AccountInfo(
-                        username = targetCreds.username,
-                        status = "Active",
-                        expDateFormatted = "—",
-                        activeConnections = "—",
-                        maxConnections = "—",
-                        isTrial = false,
-                        serverUrl = targetCreds.serverUrl,
-                        timezone = "",
-                        allowedFormats = emptyList()
+            // Cache-first instant startup: read Room/local cache off the main thread with zero network blocking
+            val cached = repository.loadCachedCatalog()
+            val hasCachedContent = cached != null && (
+                cached.liveChannels.isNotEmpty() ||
+                    cached.movies.isNotEmpty() ||
+                    cached.series.isNotEmpty()
+                )
+            activeCredentials = targetCreds
+
+            val placeholderAccount = AccountInfo(
+                username = targetCreds.username,
+                status = "Active",
+                expDateFormatted = "—",
+                activeConnections = "—",
+                maxConnections = "—",
+                isTrial = false,
+                serverUrl = targetCreds.serverUrl,
+                timezone = "",
+                allowedFormats = emptyList()
+            )
+
+            if (hasCachedContent && cached != null) {
+                if (cached.liveChannels.isNotEmpty()) loadedSections.add(CatalogSection.LIVE)
+                if (cached.movies.isNotEmpty()) loadedSections.add(CatalogSection.MOVIES)
+                if (cached.series.isNotEmpty()) loadedSections.add(CatalogSection.SERIES)
+
+                val mergedCached = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(cached)
+                val derived = withContext(Dispatchers.Default) { buildDerivedCatalogData(mergedCached) }
+                val firstCatchUp = mergedCached.liveChannels.firstOrNull { it.tvArchive }
+                    ?: mergedCached.liveChannels.firstOrNull()
+                _uiState.update {
+                    it.copy(
+                        authState = AuthUiState.Authenticated(placeholderAccount),
+                        catalogState = CatalogUiState.Ready(mergedCached),
+                        heroItems = derived.heroItems,
+                        serialChannelGroups = derived.serialChannelGroups,
+                        tmkocSeries = derived.tmkocSeries,
+                        sabLiveChannels = derived.sabLiveChannels,
+                        selectedCatchUpChannel = it.selectedCatchUpChannel ?: firstCatchUp,
+                        activeProviderLabel = label,
+                        showConnectOverlay = false,
+                        isSyncingInBackground = false
                     )
-                    val now = System.currentTimeMillis()
-                    val cacheAgeMs = withContext(Dispatchers.IO) { repository.cachedCatalogAgeMs() }
-                    val cacheModifiedMs = cacheAgeMs?.let { now - it } ?: 0L
-                    val persistedSyncMs = appPreferences?.lastCatalogSyncMs?.first() ?: 0L
-                    val intervalHours = appPreferences?.autoSyncIntervalHours?.first()
-                        ?: AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS
-                    val effectiveLastSyncMs = maxOf(persistedSyncMs, cacheModifiedMs)
-                    val syncIsDue = AppPreferences.shouldRunAutoSync(now, effectiveLastSyncMs, intervalHours)
-                    _uiState.update {
-                        it.copy(
-                            authState = AuthUiState.Authenticated(placeholderAccount),
-                            catalogState = CatalogUiState.Ready(mergedCached),
-                            heroItems = derived.heroItems,
-                            serialChannelGroups = derived.serialChannelGroups,
-                            tmkocSeries = derived.tmkocSeries,
-                            sabLiveChannels = derived.sabLiveChannels,
-                            selectedCatchUpChannel = it.selectedCatchUpChannel ?: firstCatchUp,
-                            activeProviderLabel = label,
-                            showConnectOverlay = false,
-                            isSyncingInBackground = false
-                        )
-                    }
-                    if (!syncIsDue) {
-                        // Already synced within the configured 12h/24h window: zero startup lag & network load.
-                        return@launch
-                    }
-                    // Let Home render and settle smoothly before starting a background sync
-                    delay(STARTUP_BACKGROUND_SYNC_DELAY_MS)
-                    if (!isAppInForeground) return@launch
-                    _uiState.update { it.copy(isSyncingInBackground = true) }
-                    val authResult = repository.authenticateAndSave(targetCreds)
-                    authResult.onSuccess { account ->
-                        _uiState.update {
-                            it.copy(
-                                authState = AuthUiState.Authenticated(account),
-                                activeProviderLabel = label,
-                                hasSavedCredentials = true,
-                                savedServerUrlHint = account.serverUrl,
-                                savedUsernameHint = account.username
-                            )
-                        }
-                        appPreferences?.setLastSavedLoginHints(account.serverUrl, account.username)
-                        refreshCatalog(force = false)
-                    }.onFailure {
-                        lastCatalogSyncAttemptMs = System.currentTimeMillis()
-                        _uiState.update { it.copy(isSyncingInBackground = false) }
-                    }
-                    return@launch
                 }
 
-                connect(
-                    serverUrl = targetCreds.serverUrl,
-                    username = targetCreds.username,
-                    password = targetCreds.password,
-                    openFromOverlay = false,
-                    providerLabel = label,
-                    autoLoginOnStartup = true
-                )
+                // Silent background session verification after UI settles — NO full catalog dump on startup!
+                val now = System.currentTimeMillis()
+                val cacheAgeMs = withContext(Dispatchers.IO) { repository.cachedCatalogAgeMs() }
+                val cacheModifiedMs = cacheAgeMs?.let { now - it } ?: 0L
+                val persistedSyncMs = appPreferences?.lastCatalogSyncMs?.first() ?: 0L
+                val intervalHours = appPreferences?.autoSyncIntervalHours?.first()
+                    ?: AppPreferences.DEFAULT_SYNC_INTERVAL_HOURS
+                val effectiveLastSyncMs = maxOf(persistedSyncMs, cacheModifiedMs)
+                if (!AppPreferences.shouldRunAutoSync(now, effectiveLastSyncMs, intervalHours)) {
+                    return@launch
+                }
+                delay(STARTUP_BACKGROUND_SYNC_DELAY_MS)
+                if (!isAppInForeground) return@launch
+                repository.authenticateAndSave(targetCreds).onSuccess { account ->
+                    _uiState.update {
+                        it.copy(
+                            authState = AuthUiState.Authenticated(account),
+                            activeProviderLabel = label,
+                            hasSavedCredentials = true,
+                            savedServerUrlHint = account.serverUrl,
+                            savedUsernameHint = account.username
+                        )
+                    }
+                    appPreferences?.setLastSavedLoginHints(account.serverUrl, account.username)
+                }
                 return@launch
             }
 
-            // Open straight into the app without forcing a login screen.
-            _uiState.update { it.copy(authState = AuthUiState.Guest(), showConnectOverlay = false) }
+            // No cache yet: keep Home Screen visible immediately (no blocking splash, no full catalog startup fetch!)
+            // Silently authenticate in the background so sections load lazily when opened by the user.
+            delay(STARTUP_AUTH_DELAY_MS)
+            if (!isAppInForeground) return@launch
+            repository.authenticateAndSave(targetCreds).onSuccess { account ->
+                val builtInSeed = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(CatalogSnapshot())
+                val derived = withContext(Dispatchers.Default) { buildDerivedCatalogData(builtInSeed) }
+                _uiState.update {
+                    it.copy(
+                        authState = AuthUiState.Authenticated(account),
+                        catalogState = if (it.catalogState is CatalogUiState.Ready) it.catalogState else CatalogUiState.Ready(builtInSeed),
+                        heroItems = if (it.heroItems.isNotEmpty()) it.heroItems else derived.heroItems,
+                        serialChannelGroups = if (it.serialChannelGroups.isNotEmpty()) it.serialChannelGroups else derived.serialChannelGroups,
+                        tmkocSeries = derived.tmkocSeries,
+                        sabLiveChannels = derived.sabLiveChannels,
+                        activeProviderLabel = label,
+                        hasSavedCredentials = true,
+                        savedServerUrlHint = account.serverUrl,
+                        savedUsernameHint = account.username,
+                        showConnectOverlay = false
+                    )
+                }
+                appPreferences?.setLastSavedLoginHints(account.serverUrl, account.username)
+                // If user already switched to a content tab while auth completed, load ONLY that section
+                ensureSectionLoadedForTab(_uiState.value.selectedTab)
+            }
         }
     }
 
@@ -1117,6 +1144,7 @@ class MainViewModel(
                 seriesDetailsState = DetailUiState.Idle
             )
         }
+        ensureSectionLoadedForTab(tab)
         if (tab == TopNavTab.CATCH_UP) {
             val channel = _uiState.value.selectedCatchUpChannel
                 ?: currentSnapshot()?.liveChannels?.firstOrNull { it.tvArchive }
@@ -1130,6 +1158,68 @@ class MainViewModel(
         }
         if (tab == TopNavTab.MOVIES && _authorizedMoviesUiState.value.loadState is AuthorizedMoviesFeedState.NotConfigured) {
             loadAuthorizedMovies(forceRefresh = false)
+        }
+    }
+
+    private fun ensureSectionLoadedForTab(tab: TopNavTab) {
+        val section = when (tab) {
+            TopNavTab.DIGITAL_TV, TopNavTab.CATCH_UP -> CatalogSection.LIVE
+            TopNavTab.MOVIES -> CatalogSection.MOVIES
+            TopNavTab.SHOWS -> CatalogSection.SERIES
+            else -> return
+        }
+        ensureSectionLoaded(section)
+    }
+
+    /**
+     * Loads a single IPTV section (LIVE, MOVIES, or SERIES) asynchronously on demand,
+     * showing cached Room data immediately and avoiding duplicate in-flight requests.
+     */
+    fun ensureSectionLoaded(section: CatalogSection, forceRefresh: Boolean = false) {
+        val creds = activeCredentials ?: return
+        if (!forceRefresh && section in loadedSections) return
+        if (!forceRefresh && sectionJobs[section]?.isActive == true) return
+        sectionJobs[section]?.cancel()
+        sectionJobs[section] = viewModelScope.launch {
+            _uiState.update { it.copy(isSyncingInBackground = true) }
+            try {
+                val existing = currentSnapshot()
+                val result = repository.loadSectionCatalog(
+                    credentials = creds,
+                    section = section,
+                    existingCatalog = existing
+                )
+                result.onSuccess { updated ->
+                    loadedSections.add(section)
+                    val merged = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(updated)
+                    val derived = withContext(Dispatchers.Default) { buildDerivedCatalogData(merged) }
+                    val firstCatchUp = merged.liveChannels.firstOrNull { it.tvArchive }
+                        ?: merged.liveChannels.firstOrNull()
+                    _uiState.update {
+                        it.copy(
+                            catalogState = CatalogUiState.Ready(merged),
+                            heroItems = derived.heroItems,
+                            serialChannelGroups = derived.serialChannelGroups,
+                            tmkocSeries = derived.tmkocSeries,
+                            sabLiveChannels = derived.sabLiveChannels,
+                            selectedCatchUpChannel = it.selectedCatchUpChannel ?: firstCatchUp,
+                            isSyncingInBackground = false
+                        )
+                    }
+                    if (section == CatalogSection.LIVE &&
+                        _uiState.value.selectedTab == TopNavTab.CATCH_UP &&
+                        firstCatchUp != null
+                    ) {
+                        loadEpgForChannel(firstCatchUp)
+                    }
+                }.onFailure {
+                    _uiState.update { it.copy(isSyncingInBackground = false) }
+                }
+            } finally {
+                if (sectionJobs.values.none { it.isActive && it != coroutineContext[Job] }) {
+                    _uiState.update { it.copy(isSyncingInBackground = false) }
+                }
+            }
         }
     }
 
@@ -1985,7 +2075,11 @@ class MainViewModel(
     }
 
     fun logout() {
+        authJob?.cancel()
         catalogJob?.cancel()
+        sectionJobs.values.forEach { it.cancel() }
+        sectionJobs.clear()
+        loadedSections.clear()
         activeCredentials = null
         val prev = _uiState.value
         val prevZdkApiUrl = _zdkUiState.value.apiUrl
@@ -2147,7 +2241,8 @@ class MainViewModel(
     }
 
     private companion object {
-        const val STARTUP_BACKGROUND_SYNC_DELAY_MS = 3_000L
+        const val STARTUP_AUTH_DELAY_MS = 400L
+        const val STARTUP_BACKGROUND_SYNC_DELAY_MS = 4_000L
         const val STARTUP_UPDATE_CHECK_DELAY_MS = 8_000L
         const val AUTO_UPDATE_POLL_INTERVAL_MS = 12L * 60L * 60L * 1000L
     }

@@ -19,7 +19,10 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class CredentialStore(context: Context) {
 
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
     fun saveCredentials(credentials: XtreamCredentials) {
         runCatching {

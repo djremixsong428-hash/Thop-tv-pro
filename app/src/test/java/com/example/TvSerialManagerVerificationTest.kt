@@ -176,7 +176,7 @@ class TvSerialManagerVerificationTest {
 
         // Session 1: import from JSON file URI into file-backed Room DB
         val dbSession1 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         val repo1 = ImportedSerialsRepository(dbSession1.importedSerialDao())
@@ -192,7 +192,7 @@ class TvSerialManagerVerificationTest {
 
         // Session 2 (simulating full app restart): reopen same Room database file
         val dbSession2 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         val repo2 = ImportedSerialsRepository(dbSession2.importedSerialDao())
@@ -265,9 +265,9 @@ class TvSerialManagerVerificationTest {
         legacy.version = 1
         legacy.close()
 
-        // Open through Room v2 with MIGRATION_1_2
+        // Open through Room v3 with MIGRATION_1_2 and MIGRATION_2_3
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
 

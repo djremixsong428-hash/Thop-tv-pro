@@ -64,34 +64,47 @@ private class WebpAcceptInterceptor : Interceptor {
 }
 
 class AppContainer(application: Application) {
+    private val appContext = application.applicationContext
     private val lowRam = DevicePerformanceProfile.isLowRamDevice
 
-    val sharedConnectionPool = ConnectionPool(
-        if (lowRam) 4 else 8,
-        if (lowRam) 2 else 3,
-        TimeUnit.MINUTES
-    )
+    @Volatile
+    private var networkInitialized = false
 
-    private val apiDispatcher = Dispatcher().apply {
-        maxRequests = if (lowRam) 4 else 8
-        maxRequestsPerHost = if (lowRam) 2 else 4
+    val sharedConnectionPool: ConnectionPool by lazy {
+        ConnectionPool(
+            if (lowRam) 4 else 8,
+            if (lowRam) 2 else 3,
+            TimeUnit.MINUTES
+        )
     }
 
-    // Shared fast OkHttp client for API requests (NO credential logging).
-    val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .dispatcher(apiDispatcher)
-        .connectionPool(sharedConnectionPool)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .retryOnConnectionFailure(true)
-        .build()
+    private val apiDispatcher: Dispatcher by lazy {
+        Dispatcher().apply {
+            maxRequests = if (lowRam) 4 else 8
+            maxRequestsPerHost = if (lowRam) 2 else 4
+        }
+    }
 
-    private val imageDispatcher = Dispatcher().apply {
-        maxRequests = DevicePerformanceProfile.maxConcurrentImageRequests
-        maxRequestsPerHost = DevicePerformanceProfile.maxConcurrentImagePerHost
+    // Shared fast OkHttp client for API requests (lazy; NO credential logging).
+    val okHttpClient: OkHttpClient by lazy {
+        networkInitialized = true
+        OkHttpClient.Builder()
+            .dispatcher(apiDispatcher)
+            .connectionPool(sharedConnectionPool)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private val imageDispatcher: Dispatcher by lazy {
+        Dispatcher().apply {
+            maxRequests = DevicePerformanceProfile.maxConcurrentImageRequests
+            maxRequestsPerHost = DevicePerformanceProfile.maxConcurrentImagePerHost
+        }
     }
 
     // Dedicated lightweight image client with its own dispatcher so poster scrolling never blocks API calls.
@@ -123,50 +136,58 @@ class AppContainer(application: Application) {
             .build()
     }
 
-    private val retrofit: Retrofit = Retrofit.Builder()
-        .baseUrl("https://placeholder.invalid/")
-        .client(okHttpClient)
-        .build()
+    private val retrofit: Retrofit by lazy {
+        Retrofit.Builder()
+            .baseUrl("https://placeholder.invalid/")
+            .client(okHttpClient)
+            .build()
+    }
 
-    private val apiService: XtreamApiService = retrofit.create(XtreamApiService::class.java)
-    private val credentialStore = CredentialStore(application)
-    val preferences = AppPreferences(application)
-    val appUpdateManager: AppUpdateManager by lazy { AppUpdateManager(application, okHttpClient) }
+    private val apiService: XtreamApiService by lazy { retrofit.create(XtreamApiService::class.java) }
+    private val credentialStore: CredentialStore by lazy { CredentialStore(appContext) }
+    val preferences: AppPreferences by lazy { AppPreferences(appContext) }
+    val appUpdateManager: AppUpdateManager by lazy { AppUpdateManager(appContext, okHttpClient) }
+
     @Volatile
     private var zdkRepoInitialized = false
     val zdkSerialsRepository: ZdkSerialsRepository by lazy {
         zdkRepoInitialized = true
-        ZdkSerialsRepository(application, okHttpClient)
+        ZdkSerialsRepository(appContext, okHttpClient)
     }
 
     @Volatile
     private var moviesFeedRepoInitialized = false
     val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository by lazy {
         moviesFeedRepoInitialized = true
-        AuthorizedMoviesFeedRepository(application, okHttpClient)
+        AuthorizedMoviesFeedRepository(appContext, okHttpClient)
     }
 
-    private val catalogCache = LocalCatalogCache(application)
-    private val database: AppDatabase = Room.databaseBuilder(
-        application,
-        AppDatabase::class.java,
-        "my_android_tv.db"
-    )
-        .addMigrations(AppDatabase.MIGRATION_1_2)
-        .fallbackToDestructiveMigration(dropAllTables = true)
-        .build()
+    private val catalogCache: LocalCatalogCache by lazy { LocalCatalogCache(appContext) }
+    private val database: AppDatabase by lazy {
+        Room.databaseBuilder(
+            appContext,
+            AppDatabase::class.java,
+            "my_android_tv.db"
+        )
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
+    }
 
     val importedSerialsRepository: com.example.data.remote.ImportedSerialsRepository by lazy {
         com.example.data.remote.ImportedSerialsRepository(database.importedSerialDao())
     }
 
-    val repository: XtreamRepository = XtreamRepository(
-        apiService = apiService,
-        credentialStore = credentialStore,
-        mediaDao = database.mediaDao(),
-        preferences = preferences,
-        catalogCache = catalogCache
-    )
+    val repository: XtreamRepository by lazy {
+        XtreamRepository(
+            apiService = apiService,
+            credentialStore = credentialStore,
+            mediaDao = database.mediaDao(),
+            preferences = preferences,
+            catalogCache = catalogCache,
+            catalogCacheDao = database.catalogCacheDao()
+        )
+    }
 
     private val isEvictingPool = AtomicBoolean(false)
 
@@ -177,6 +198,7 @@ class AppContainer(application: Application) {
         if (moviesFeedRepoInitialized) {
             runCatching { authorizedMoviesFeedRepository.trimMemoryCache() }
         }
+        if (!networkInitialized) return
         // evictAll() closes SSL sockets synchronously; must run off the main thread to avoid NetworkOnMainThreadException.
         if (!isEvictingPool.compareAndSet(false, true)) return
         runCatching {
@@ -220,7 +242,7 @@ class MyAndroidTvApplication : Application(), ImageLoaderFactory {
             .respectCacheHeaders(false)
             .bitmapFactoryMaxParallelism(DevicePerformanceProfile.bitmapDecodeParallelism)
             .allowHardware(true)
-            .allowRgb565(true)
+            .allowRgb565(DevicePerformanceProfile.isLowRamDevice)
             .crossfade(false)
             .build()
     }

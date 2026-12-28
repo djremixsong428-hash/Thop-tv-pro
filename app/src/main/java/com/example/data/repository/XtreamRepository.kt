@@ -2,11 +2,14 @@ package com.example.data.repository
 
 import android.util.LruCache
 import com.example.data.local.AppPreferences
+import com.example.data.local.CatalogCacheDao
 import com.example.data.local.DevicePerformanceProfile
 import com.example.data.local.FavoriteEntity
 import com.example.data.local.LocalCatalogCache
 import com.example.data.local.MediaDao
 import com.example.data.local.WatchHistoryEntity
+import com.example.data.local.toCacheEntity
+import com.example.data.local.toDomain
 import com.example.data.model.AccountInfo
 import com.example.data.model.Category
 import com.example.data.model.ContentType
@@ -25,19 +28,29 @@ import com.example.data.remote.XtreamApiService
 import com.example.data.remote.XtreamJsonParser
 import com.example.data.remote.XtreamUrlBuilder
 import com.example.data.security.CredentialStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import retrofit2.Response
 import java.io.IOException
 import java.io.InputStream
+
+enum class CatalogSection {
+    LIVE,
+    MOVIES,
+    SERIES
+}
 
 data class CatalogSnapshot(
     val liveCategories: List<Category> = emptyList(),
@@ -53,11 +66,21 @@ class XtreamRepository(
     private val credentialStore: CredentialStore,
     private val mediaDao: MediaDao,
     private val preferences: AppPreferences,
-    private val catalogCache: LocalCatalogCache
+    private val catalogCache: LocalCatalogCache,
+    private val catalogCacheDao: CatalogCacheDao? = null
 ) {
     // Small bounded in-memory caches prevent duplicate detail HTTP requests without bloating RAM
     private val movieDetailsCache = LruCache<String, MovieDetails>(DETAIL_CACHE_MAX_ENTRIES)
     private val seriesDetailsCache = LruCache<String, SeriesDetails>(DETAIL_CACHE_MAX_ENTRIES)
+
+    // Request deduplication mutexes prevent overlapping duplicate API calls
+    private val authMutex = Mutex()
+    private val fullCatalogMutex = Mutex()
+    private val sectionMutexes = mapOf(
+        CatalogSection.LIVE to Mutex(),
+        CatalogSection.MOVIES to Mutex(),
+        CatalogSection.SERIES to Mutex()
+    )
 
     val favorites: Flow<List<LibraryItem>> = mediaDao.observeFavorites().map { entities ->
         entities.map {
@@ -94,9 +117,62 @@ class XtreamRepository(
     fun cachedCatalogAgeMs(): Long? = catalogCache.cacheAgeMs()
 
     suspend fun loadCachedCatalog(): CatalogSnapshot? = withContext(Dispatchers.IO) {
-        // LocalCatalogCache enforces FILTER_VERSION and only stores already-filtered pure Hindi/Marathi items,
-        // avoiding thousands of redundant regex evaluations during cold start on Fire TV Stick Lite.
-        catalogCache.load()
+        // 1. Prefer Room SQLite cache (indexed queries, fast partial hydration)
+        val dao = catalogCacheDao
+        if (dao != null) {
+            val roomSnapshot = runCatching { loadCatalogFromRoom(dao) }.getOrNull()
+            if (roomSnapshot != null && (
+                    roomSnapshot.liveChannels.isNotEmpty() ||
+                        roomSnapshot.movies.isNotEmpty() ||
+                        roomSnapshot.series.isNotEmpty()
+                    )
+            ) {
+                return@withContext roomSnapshot
+            }
+        }
+        // 2. Fallback to LocalCatalogCache streaming JSON file & opportunistically backfill Room
+        val legacy = catalogCache.load()
+        if (legacy != null && dao != null && (
+                legacy.liveChannels.isNotEmpty() ||
+                    legacy.movies.isNotEmpty() ||
+                    legacy.series.isNotEmpty()
+                )
+        ) {
+            runCatching { saveCatalogToRoom(dao, legacy) }
+        }
+        legacy
+    }
+
+    private suspend fun loadCatalogFromRoom(dao: CatalogCacheDao): CatalogSnapshot {
+        val allCats = dao.getAllCategories()
+        val liveCats = allCats.filter { it.section == "LIVE" }.map { it.toDomain() }
+        val movieCats = allCats.filter { it.section == "MOVIES" }.map { it.toDomain() }
+        val seriesCats = allCats.filter { it.section == "SERIES" }.map { it.toDomain() }
+        val liveChannels = dao.getAllLiveChannels().map { it.toDomain() }
+        val movies = dao.getAllMovies().map { it.toDomain() }
+        val series = dao.getAllSeries().map { it.toDomain() }
+        return CatalogSnapshot(
+            liveCategories = liveCats,
+            liveChannels = liveChannels,
+            movieCategories = movieCats,
+            movies = movies,
+            seriesCategories = seriesCats,
+            series = series
+        )
+    }
+
+    private suspend fun saveCatalogToRoom(dao: CatalogCacheDao, snapshot: CatalogSnapshot) {
+        val allCats = buildList {
+            snapshot.liveCategories.forEachIndexed { i, c -> add(c.toCacheEntity("LIVE", i)) }
+            snapshot.movieCategories.forEachIndexed { i, c -> add(c.toCacheEntity("MOVIES", i)) }
+            snapshot.seriesCategories.forEachIndexed { i, c -> add(c.toCacheEntity("SERIES", i)) }
+        }
+        dao.replaceAll(
+            categories = allCats,
+            liveChannels = snapshot.liveChannels.map { it.toCacheEntity() },
+            movies = snapshot.movies.map { it.toCacheEntity() },
+            series = snapshot.series.map { it.toCacheEntity() }
+        )
     }
 
     suspend fun authenticateAndSave(credentials: XtreamCredentials): Result<AccountInfo> =
@@ -124,34 +200,144 @@ class XtreamRepository(
                 }
             }
 
-            var lastError: Throwable? = null
-            for (baseUrl in candidateBaseUrls) {
-                try {
-                    val apiUrl = XtreamUrlBuilder.playerApiUrl(baseUrl)
-                    val response = apiService.authenticate(apiUrl, cleanUser, cleanPass)
-                    if (!response.isSuccessful) {
-                        throw IOException("Server returned HTTP ${response.code()}. Please check the server URL and credentials.")
-                    }
-                    val raw = response.body()?.string().orEmpty()
-                    val account = XtreamJsonParser.parseAuth(raw, baseUrl).getOrThrow()
-                    credentialStore.saveCredentials(
-                        XtreamCredentials(
-                            serverUrl = baseUrl,
-                            username = cleanUser,
-                            password = cleanPass
+            if (!authMutex.tryLock()) {
+                return@withContext Result.failure(IOException("Authentication already in progress."))
+            }
+            try {
+                var lastError: Throwable? = null
+                for (baseUrl in candidateBaseUrls) {
+                    try {
+                        val apiUrl = XtreamUrlBuilder.playerApiUrl(baseUrl)
+                        val response = executeWithRetry {
+                            apiService.authenticate(apiUrl, cleanUser, cleanPass)
+                        } ?: throw IOException("Unable to reach server. Please check your internet connection.")
+                        if (!response.isSuccessful) {
+                            throw IOException("Server returned HTTP ${response.code()}. Please check the server URL and credentials.")
+                        }
+                        val raw = response.body()?.use { it.string() }.orEmpty()
+                        val account = XtreamJsonParser.parseAuth(raw, baseUrl).getOrThrow()
+                        credentialStore.saveCredentials(
+                            XtreamCredentials(
+                                serverUrl = baseUrl,
+                                username = cleanUser,
+                                password = cleanPass
+                            )
                         )
-                    )
-                    return@withContext Result.success(account)
-                } catch (e: Throwable) {
-                    lastError = e
-                    // Do not fall back to HTTP on explicit auth rejection (wrong username/password/expired)
-                    if (e is IllegalStateException) {
-                        return@withContext Result.failure(friendlyError(e))
+                        return@withContext Result.success(account)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Throwable) {
+                        lastError = e
+                        // Do not fall back to HTTP on explicit auth rejection (wrong username/password/expired)
+                        if (e is IllegalStateException) {
+                            return@withContext Result.failure(friendlyError(e))
+                        }
                     }
                 }
+                Result.failure(friendlyError(lastError ?: IOException("Unable to connect to the server.")))
+            } finally {
+                authMutex.unlock()
             }
-            Result.failure(friendlyError(lastError ?: IOException("Unable to connect to the server.")))
         }
+
+    /**
+     * Lazy per-section loader: fetches ONLY Live TV, Movies, or Series on demand
+     * and persists the section into Room so opening one tab never downloads the entire IPTV catalog.
+     */
+    suspend fun loadSectionCatalog(
+        credentials: XtreamCredentials,
+        section: CatalogSection,
+        existingCatalog: CatalogSnapshot? = null
+    ): Result<CatalogSnapshot> = withContext(Dispatchers.IO) {
+        val mutex = sectionMutexes.getValue(section)
+        if (!mutex.tryLock()) {
+            // Duplicate request prevented: return current snapshot without launching another HTTP call
+            return@withContext Result.success(existingCatalog ?: CatalogSnapshot())
+        }
+        try {
+            runCatching {
+                val apiUrl = XtreamUrlBuilder.playerApiUrl(credentials.serverUrl)
+                var merged = existingCatalog ?: CatalogSnapshot()
+                when (section) {
+                    CatalogSection.LIVE -> {
+                        val cats = XtreamJsonParser.parseCategories(
+                            fetchActionText(apiUrl, credentials, "get_live_categories"),
+                            ContentType.LIVE
+                        ).filter { com.example.data.remote.HindiMarathiFilter.isAllowedCategory(it.name) }
+                        val catMap = cats.associate { it.id to it.name }
+                        val channels = withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
+                            fetchLiveByCategories(apiUrl, credentials, cats, catMap, catMap.keys)
+                        }.orEmpty()
+                        if (channels.isNotEmpty()) {
+                            val usedIds = channels.mapTo(HashSet()) { it.categoryId }
+                            val usedCats = cats.filter { it.id in usedIds }
+                            merged = merged.copy(liveCategories = usedCats, liveChannels = channels)
+                            catalogCacheDao?.replaceLive(
+                                categories = usedCats.mapIndexed { i, c -> c.toCacheEntity("LIVE", i) },
+                                channels = channels.map { it.toCacheEntity() }
+                            )
+                            catalogCache.save(merged)
+                        }
+                    }
+                    CatalogSection.MOVIES -> {
+                        val cats = XtreamJsonParser.parseCategories(
+                            fetchActionText(apiUrl, credentials, "get_vod_categories"),
+                            ContentType.MOVIE
+                        ).filter { com.example.data.remote.HindiMarathiFilter.isAllowedCategory(it.name) }
+                        val catMap = cats.associate { it.id to it.name }
+                        val movies = withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
+                            fetchMoviesByCategories(apiUrl, credentials, cats, catMap, catMap.keys)
+                        }.orEmpty()
+                            .map { it to (it.streamId.toLongOrNull() ?: 0L) }
+                            .sortedWith(
+                                compareByDescending<Pair<MovieItem, Long>> { it.first.added }
+                                    .thenByDescending { it.second }
+                            )
+                            .map { it.first }
+                        if (movies.isNotEmpty()) {
+                            val usedIds = movies.mapTo(HashSet()) { it.categoryId }
+                            val usedCats = cats.filter { it.id in usedIds }
+                            merged = merged.copy(movieCategories = usedCats, movies = movies)
+                            catalogCacheDao?.replaceMovies(
+                                categories = usedCats.mapIndexed { i, c -> c.toCacheEntity("MOVIES", i) },
+                                movies = movies.map { it.toCacheEntity() }
+                            )
+                            catalogCache.save(merged)
+                        }
+                    }
+                    CatalogSection.SERIES -> {
+                        val cats = XtreamJsonParser.parseCategories(
+                            fetchActionText(apiUrl, credentials, "get_series_categories"),
+                            ContentType.SERIES
+                        ).filter { com.example.data.remote.HindiMarathiFilter.isAllowedCategory(it.name) }
+                        val catMap = cats.associate { it.id to it.name }
+                        val series = withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
+                            fetchSeriesByCategories(apiUrl, credentials, cats, catMap, catMap.keys)
+                        }.orEmpty()
+                            .map { it to (it.seriesId.toLongOrNull() ?: 0L) }
+                            .sortedWith(
+                                compareByDescending<Pair<SeriesItem, Long>> { it.first.lastModified }
+                                    .thenByDescending { it.second }
+                            )
+                            .map { it.first }
+                        if (series.isNotEmpty()) {
+                            val usedIds = series.mapTo(HashSet()) { it.categoryId }
+                            val usedCats = cats.filter { it.id in usedIds }
+                            merged = merged.copy(seriesCategories = usedCats, series = series)
+                            catalogCacheDao?.replaceSeries(
+                                categories = usedCats.mapIndexed { i, c -> c.toCacheEntity("SERIES", i) },
+                                series = series.map { it.toCacheEntity() }
+                            )
+                            catalogCache.save(merged)
+                        }
+                    }
+                }
+                merged
+            }.recoverCatching { throw friendlyError(it) }
+        } finally {
+            mutex.unlock()
+        }
+    }
 
     suspend fun loadFullCatalog(
         credentials: XtreamCredentials,
@@ -159,8 +345,12 @@ class XtreamRepository(
         onPartialUpdate: ((CatalogSnapshot) -> Unit)? = null
     ): Result<CatalogSnapshot> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val apiUrl = XtreamUrlBuilder.playerApiUrl(credentials.serverUrl)
+            if (!fullCatalogMutex.tryLock()) {
+                return@withContext Result.success(existingCatalog ?: CatalogSnapshot())
+            }
+            try {
+                runCatching {
+                    val apiUrl = XtreamUrlBuilder.playerApiUrl(credentials.serverUrl)
 
                 // Step 1: Fetch tiny category lists in parallel (only a few KB each)
                 val (liveCategoriesRaw, vodCategoriesRaw, seriesCategoriesRaw) = coroutineScope {
@@ -255,13 +445,17 @@ class XtreamRepository(
 
                 yield()
 
-                // Write catalog cache ONCE per sync to avoid thrashing Fire TV Stick Lite eMMC flash
+                // Write Room + JSON catalog cache ONCE per sync to avoid thrashing flash storage
                 if (hasFreshUpdates) {
+                    catalogCacheDao?.let { dao -> runCatching { saveCatalogToRoom(dao, merged) } }
                     catalogCache.save(merged)
                 }
 
                 merged
-            }.recoverCatching { throw friendlyError(it) }
+                }.recoverCatching { throw friendlyError(it) }
+            } finally {
+                fullCatalogMutex.unlock()
+            }
         }
 
     private suspend fun <T> fetchCategoriesBounded(
@@ -591,9 +785,41 @@ class XtreamRepository(
         seriesDetailsCache.evictAll()
         credentialStore.clear()
         catalogCache.clear()
+        catalogCacheDao?.let { runCatching { it.clearAll() } }
         mediaDao.clearHistory()
         mediaDao.clearFavorites()
         preferences.clear()
+    }
+
+    /**
+     * Retries transient network errors, timeouts, and HTTP 5xx responses with bounded exponential backoff.
+     * Never retries HTTP 4xx, auth errors, or coroutine cancellations.
+     */
+    private suspend fun <T> executeWithRetry(
+        maxAttempts: Int = MAX_RETRY_ATTEMPTS,
+        block: suspend () -> Response<T>
+    ): Response<T>? {
+        var delayMs = INITIAL_RETRY_DELAY_MS
+        repeat(maxAttempts) { attempt ->
+            try {
+                val response = block()
+                if (response.code() in 500..599 && attempt < maxAttempts - 1) {
+                    response.errorBody()?.close()
+                    response.body()?.let { if (it is java.io.Closeable) runCatching { it.close() } }
+                    delay(delayMs)
+                    delayMs = (delayMs * 2L).coerceAtMost(MAX_RETRY_DELAY_MS)
+                } else {
+                    return response
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: IOException) {
+                if (attempt >= maxAttempts - 1) return null
+                delay(delayMs)
+                delayMs = (delayMs * 2L).coerceAtMost(MAX_RETRY_DELAY_MS)
+            }
+        }
+        return null
     }
 
     private suspend fun fetchActionText(
@@ -601,14 +827,14 @@ class XtreamRepository(
         credentials: XtreamCredentials,
         action: String
     ): String {
-        val response = runCatching {
+        val response = executeWithRetry {
             apiService.getAction(
                 apiUrl = apiUrl,
                 username = credentials.username,
                 password = credentials.password,
                 action = action
             )
-        }.getOrNull() ?: return "[]"
+        } ?: return "[]"
         return response.body()?.use { body ->
             if (response.isSuccessful) body.string() else "[]"
         } ?: "[]"
@@ -620,14 +846,14 @@ class XtreamRepository(
         action: String,
         parser: (InputStream) -> T
     ): T? {
-        val response = runCatching {
+        val response = executeWithRetry {
             apiService.getAction(
                 apiUrl = apiUrl,
                 username = credentials.username,
                 password = credentials.password,
                 action = action
             )
-        }.getOrNull() ?: return null
+        } ?: return null
         if (!response.isSuccessful) {
             response.body()?.close()
             return null
@@ -644,7 +870,7 @@ class XtreamRepository(
         categoryId: String,
         parser: (InputStream) -> T
     ): T? {
-        val response = runCatching {
+        val response = executeWithRetry {
             apiService.getActionWithCategory(
                 apiUrl = apiUrl,
                 username = credentials.username,
@@ -652,7 +878,7 @@ class XtreamRepository(
                 action = action,
                 categoryId = categoryId
             )
-        }.getOrNull() ?: return null
+        } ?: return null
         if (!response.isSuccessful) {
             response.body()?.close()
             return null
@@ -698,6 +924,9 @@ class XtreamRepository(
         private const val DETAIL_CACHE_MAX_ENTRIES = 12
         private const val PER_CATEGORY_TIMEOUT_MS = 8_000L
         private const val PER_SECTION_TIMEOUT_MS = 25_000L
+        private const val MAX_RETRY_ATTEMPTS = 3
+        private const val INITIAL_RETRY_DELAY_MS = 350L
+        private const val MAX_RETRY_DELAY_MS = 1_200L
         fun compositeKey(type: ContentType, id: String): String = "${type.key}:$id"
     }
 }

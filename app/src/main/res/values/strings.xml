@@ -66,6 +66,13 @@
     <string name="action_next_episode">Next Episode</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_confirm">Confirm</string>
+    <string name="action_watch_now">Watch Now</string>
+    <string name="action_see_all">See All →</string>
+    <string name="hero_trending_now">Trending Now</string>
+    <string name="hero_guest_title">Live TV &amp; Serials</string>
+    <string name="hero_guest_meta">HD Streaming • Android TV • 16:9 Cinema</string>
+    <string name="hero_guest_desc">Watch 24×7 built-in TV serials, import authorized JSON catalogs, or connect your provider for full movies and live channels.</string>
+    <string name="cd_wifi_status">Network connected</string>
 
     <!-- Sections -->
     <string name="section_continue_watching">Continue Watching</string>

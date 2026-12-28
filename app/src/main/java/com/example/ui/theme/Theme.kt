@@ -8,13 +8,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
 private val TvDarkColorScheme = darkColorScheme(
-    primary = TvCrimson,
+    primary = TvAccentBlue,
     onPrimary = TvTextPrimary,
     primaryContainer = TvCrimsonDark,
     onPrimaryContainer = TvTextPrimary,
     secondary = TvNavPillActiveBg,
     onSecondary = TvNavPillActiveText,
-    tertiary = TvAmber,
+    tertiary = TvAccentCyan,
     background = TvObsidian,
     onBackground = TvTextPrimary,
     surface = TvSurface,
@@ -22,7 +22,7 @@ private val TvDarkColorScheme = darkColorScheme(
     surfaceVariant = TvSurfaceElevated,
     onSurfaceVariant = TvTextSecondary,
     outline = TvCardBorder,
-    error = TvCrimsonGlow,
+    error = TvCrimson,
     onError = TvTextPrimary
 )
 

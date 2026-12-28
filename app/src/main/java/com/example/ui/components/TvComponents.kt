@@ -66,12 +66,14 @@ import coil.size.Precision
 import com.example.R
 import com.example.data.local.DevicePerformanceProfile
 import com.example.data.model.ContentType
+import com.example.ui.theme.TvAccentBlue
+import com.example.ui.theme.TvAccentBlueBright
+import com.example.ui.theme.TvAccentCyan
 import com.example.ui.theme.TvBadgeRed
 import com.example.ui.theme.TvCardBorder
 import com.example.ui.theme.TvCardBorderHighlight
 import com.example.ui.theme.TvCrimson
 import com.example.ui.theme.TvCrimsonDark
-import com.example.ui.theme.TvCrimsonGlow
 import com.example.ui.theme.TvFocusRing
 import com.example.ui.theme.TvObsidian
 import com.example.ui.theme.TvSurface
@@ -100,10 +102,22 @@ private val BadgeShape6 = RoundedCornerShape(6.dp)
 private val PillShape = RoundedCornerShape(50)
 private val FastFocusAnimSpec = tween<Float>(durationMillis = 70)
 
-private val BadgeBorderColor = Color.White.copy(alpha = 0.24f)
+private val BadgeBorderColor = Color.White.copy(alpha = 0.28f)
 private val BadgeDarkBg = Color(0xCC0A0A0F)
 private val FavBadgeBg = Color(0xB808080C)
-private val BtnDarkBg = Color(0xB3101018)
+private val BtnDarkBg = Color(0x9E0D1729)
+private val BtnPrimaryBrush = Brush.verticalGradient(
+    listOf(Color(0xFF4F9CFF), TvAccentBlue, Color(0xFF1D4ED8))
+)
+private val BtnPrimaryFocusBrush = Brush.verticalGradient(
+    listOf(Color(0xFF70B2FF), TvAccentBlueBright, TvAccentBlue)
+)
+private val CardGlassBorderBrush = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.20f))
+)
+private val CardFocusBorderBrush = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.90f), TvFocusRing, TvAccentBlueBright)
+)
 private val BtnFocusedText = Color(0xFF060609)
 
 @Composable
@@ -146,7 +160,7 @@ fun TvFocusableCard(
             .background(backgroundColor)
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) TvFocusRing else TvCardBorder,
+                brush = if (isFocused) CardFocusBorderBrush else CardGlassBorderBrush,
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -171,13 +185,15 @@ fun MediaPosterCard(
     onFavoriteClick: (() -> Unit)? = null,
     showSubtitleBelow: Boolean = true,
     showTitleOverlay: Boolean = true,
+    showFavoriteOnlyWhenFocused: Boolean = false,
+    cornerRadius: Dp = 10.dp,
     testTag: String = "media_poster_card",
     onClick: () -> Unit
 ) {
     Column(modifier = Modifier.width(cardWidth)) {
         TvFocusableCard(
             onClick = onClick,
-            cornerRadius = 12.dp,
+            cornerRadius = cornerRadius,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio)
@@ -234,7 +250,7 @@ fun MediaPosterCard(
                     }
                 }
 
-                if (onFavoriteClick != null) {
+                if (onFavoriteClick != null && (!showFavoriteOnlyWhenFocused || isFocused || isFavorite)) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -313,16 +329,16 @@ fun MediaPosterCard(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(1.dp)
+                            .height(2.dp)
                             .align(Alignment.TopCenter)
-                            .background(Color.White.copy(alpha = 0.72f))
+                            .background(TvAccentCyan.copy(alpha = 0.85f))
                     )
                 }
 
                 if (progressFraction != null && progressFraction > 0f) {
                     LinearProgressIndicator(
                         progress = { progressFraction.coerceIn(0f, 1f) },
-                        color = TvBadgeRed,
+                        color = TvAccentBlueBright,
                         trackColor = Color.White.copy(alpha = 0.25f),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -366,7 +382,7 @@ fun PosterArtwork(
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .allowHardware(true)
-                .allowRgb565(true)
+                .allowRgb565(DevicePerformanceProfile.isLowRamDevice)
                 .crossfade(false)
                 .build()
         }
@@ -388,7 +404,7 @@ fun PosterArtwork(
                 model = request,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                filterQuality = if (DevicePerformanceProfile.isConstrainedDevice) FilterQuality.Low else FilterQuality.Medium,
+                filterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Medium else FilterQuality.High,
                 onSuccess = { if (!isLoaded) isLoaded = true },
                 onError = { if (isLoaded) isLoaded = false },
                 modifier = Modifier.fillMaxSize()
@@ -415,7 +431,7 @@ fun ChannelLogoTile(
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .allowHardware(true)
-                .allowRgb565(true)
+                .allowRgb565(false)
                 .crossfade(false)
                 .build()
         }
@@ -440,7 +456,7 @@ fun ChannelLogoTile(
                 model = request,
                 contentDescription = channelName,
                 contentScale = ContentScale.Fit,
-                filterQuality = if (DevicePerformanceProfile.isConstrainedDevice) FilterQuality.Low else FilterQuality.Medium,
+                filterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Medium else FilterQuality.High,
                 onSuccess = { if (!isLoaded) isLoaded = true },
                 onError = { if (isLoaded) isLoaded = false },
                 modifier = Modifier
@@ -471,24 +487,19 @@ fun TvActionButton(
         )
     }
     val bgColor = when {
-        isPrimary && isFocused -> TvCrimsonGlow
-        isPrimary -> Color.White
-        isFocused -> Color.White
+        isPrimary && isFocused -> TvAccentBlueBright
+        isPrimary -> TvAccentBlue
+        isFocused -> Color.White.copy(alpha = 0.22f)
         else -> BtnDarkBg
     }
-    val contentColor = when {
-        isPrimary && isFocused -> Color.White
-        isPrimary -> BtnFocusedText
-        isFocused -> BtnFocusedText
-        else -> TvTextPrimary
-    }
+    val contentColor = TvTextPrimary
     val borderColor = when {
-        isFocused -> Color.White
-        isPrimary -> Color.White
-        else -> TvCardBorderHighlight
+        isFocused -> Color.White.copy(alpha = 0.90f)
+        isPrimary -> Color.White.copy(alpha = 0.48f)
+        else -> Color.White.copy(alpha = 0.34f)
     }
 
-    Row(
+    Box(
         modifier = modifier
             .height(48.dp)
             .graphicsLayer {
@@ -497,30 +508,44 @@ fun TvActionButton(
                 scaleY = s
             }
             .onFocusChanged { isFocused = it.isFocused }
-            .clip(CardShape8)
-            .background(bgColor)
-            .border(if (isFocused) 2.dp else 1.dp, borderColor, CardShape8)
+            .clip(PillShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp)
             .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+        contentAlignment = Alignment.Center
     ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+        val pillBgModifier = when {
+            isPrimary && isFocused -> Modifier.background(BtnPrimaryFocusBrush)
+            isPrimary -> Modifier.background(BtnPrimaryBrush)
+            isFocused -> Modifier.background(Color.White.copy(alpha = 0.24f))
+            else -> Modifier.background(BtnDarkBg)
         }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = contentColor
-        )
+        Row(
+            modifier = Modifier
+                .height(38.dp)
+                .clip(PillShape)
+                .then(pillBgModifier)
+                .border(if (isFocused) 2.dp else 1.dp, borderColor, PillShape)
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = contentColor,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -534,17 +559,14 @@ fun TvCategoryChip(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val bg = when {
-        selected -> Color.White
+        selected -> TvAccentBlue
         isFocused -> TvSurfaceElevated
         else -> TvSurface
     }
-    val fg = when {
-        selected -> BtnFocusedText
-        else -> TvTextPrimary
-    }
+    val fg = TvTextPrimary
     val borderColor = when {
         isFocused -> TvFocusRing
-        selected -> Color.White
+        selected -> TvAccentCyan.copy(alpha = 0.55f)
         else -> TvCardBorder
     }
 
@@ -575,8 +597,12 @@ fun SectionHeader(
     title: String,
     trailingText: String? = null,
     modifier: Modifier = Modifier,
-    showAccentBar: Boolean = false
+    icon: ImageVector? = null,
+    showAccentBar: Boolean = false,
+    onSeeAllClick: (() -> Unit)? = null,
+    seeAllTestTag: String? = null
 ) {
+    var seeAllFocused by remember { mutableStateOf(false) }
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -586,23 +612,62 @@ fun SectionHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (showAccentBar) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = TvTextPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else if (showAccentBar) {
                 Box(
                     modifier = Modifier
                         .width(3.dp)
-                        .height(18.dp)
+                        .height(16.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(TvBadgeRed)
+                        .background(TvAccentBlueBright)
                 )
             }
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = TvTextPrimary
             )
         }
-        if (!trailingText.isNullOrBlank()) {
+        if (onSeeAllClick != null) {
+            Box(
+                modifier = Modifier
+                    .height(48.dp)
+                    .onFocusChanged { seeAllFocused = it.isFocused }
+                    .clip(PillShape)
+                    .clickable(onClick = onSeeAllClick)
+                    .then(if (seeAllTestTag != null) Modifier.testTag(seeAllTestTag) else Modifier),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(PillShape)
+                        .background(if (seeAllFocused) TvSurfaceElevated else Color.Transparent)
+                        .border(
+                            width = if (seeAllFocused) 1.5.dp else 0.dp,
+                            color = if (seeAllFocused) TvFocusRing else Color.Transparent,
+                            shape = PillShape
+                        )
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = trailingText ?: "See All →",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (seeAllFocused) TvAccentCyan else TvTextSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else if (!trailingText.isNullOrBlank()) {
             Text(
                 text = trailingText,
                 style = MaterialTheme.typography.labelMedium,

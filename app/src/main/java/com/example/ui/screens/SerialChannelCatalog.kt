@@ -515,6 +515,7 @@ fun SerialChannelBoxCard(
     group: SerialChannelGroup,
     modifier: Modifier = Modifier,
     cardWidth: Dp? = null,
+    cornerRadius: Dp = 10.dp,
     badgeTextOverride: String? = null,
     highlightBadge: Boolean = false,
     testTag: String = "serial_channel_box_${group.brand.id}",
@@ -548,7 +549,7 @@ fun SerialChannelBoxCard(
 
     TvFocusableCard(
         onClick = onClick,
-        cornerRadius = 14.dp,
+        cornerRadius = cornerRadius,
         focusScale = 1.045f,
         backgroundColor = group.brand.bgEnd,
         modifier = sizedModifier.testTag(testTag)
@@ -558,49 +559,63 @@ fun SerialChannelBoxCard(
                 .fillMaxSize()
                 .background(group.brand.brush)
         ) {
+            // Subtle glossy specular top sheen so every network card pops crisp on OLED TVs
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = if (isFocused) 0.24f else 0.14f), Color.Transparent)
+                        )
+                    )
+            )
             if (isFocused) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(1.dp)
+                        .height(1.5.dp)
                         .align(Alignment.TopCenter)
-                        .background(Color.White.copy(alpha = 0.7f))
+                        .background(Color.White.copy(alpha = 0.85f))
                 )
             }
 
-            // Show stylized brand wordmark until a real HD logo finishes loading (and if all URLs fail)
+            // Show crisp scaled brand wordmark until a real HD logo finishes loading
             if (!logoLoaded) {
+                val isCompact = cardWidth != null && cardWidth < 185.dp
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = group.brand.displayName,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
+                        style = (if (isCompact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+                            .copy(fontWeight = FontWeight.ExtraBold),
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
-                            .width(34.dp)
-                            .height(3.dp)
+                            .width(28.dp)
+                            .height(2.5.dp)
                             .clip(RoundedCornerShape(2.dp))
                             .background(group.brand.accent)
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = group.brand.tagline,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.80f),
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -611,7 +626,7 @@ fun SerialChannelBoxCard(
                     model = logoRequest,
                     contentDescription = group.brand.displayName,
                     contentScale = ContentScale.Fit,
-                    filterQuality = if (DevicePerformanceProfile.isConstrainedDevice) FilterQuality.Low else FilterQuality.Medium,
+                    filterQuality = if (DevicePerformanceProfile.isLowRamDevice) FilterQuality.Medium else FilterQuality.High,
                     onSuccess = { logoLoaded = true },
                     onError = {
                         logoLoaded = false
