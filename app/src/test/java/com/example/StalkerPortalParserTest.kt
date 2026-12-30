@@ -138,4 +138,43 @@ class StalkerPortalParserTest {
             )
         )
     }
+
+    @Test
+    fun validatesPortalInputsAndExtractsStructuredAuthErrors() {
+        assertEquals(
+            "https://portal.example.com/stalker_portal",
+            StalkerPortalRepository.validatePortalUrl("https://portal.example.com/stalker_portal/c/index.html?lang=en")
+                .getOrNull()
+        )
+        assertTrue(StalkerPortalRepository.validatePortalUrl("").isFailure)
+        assertTrue(StalkerPortalRepository.validatePortalUrl("ftp://portal.example.com").isFailure)
+
+        assertTrue(StalkerPortalRepository.validateMacAddress("00:00:00:00:00:00").isFailure)
+        assertTrue(StalkerPortalRepository.validateMacAddress("FF:FF:FF:FF:FF:FF").isFailure)
+        assertTrue(StalkerPortalRepository.validateMacAddress("GG:11:22:33:44:55").isFailure)
+        assertEquals(
+            "12:34:56:AB:CD:EF",
+            StalkerPortalRepository.validateMacAddress("12-34-56-ab-cd-ef").getOrNull()
+        )
+
+        assertTrue(
+            StalkerPortalRepository.extractAuthorizationError("Access denied")
+                ?.contains("denied access", ignoreCase = true) == true
+        )
+        assertTrue(
+            StalkerPortalRepository.extractAuthorizationError("""{"js":{"blocked":"1","block_msg":"Subscription expired"}}""")
+                ?.contains("Subscription expired") == true
+        )
+        assertTrue(
+            StalkerPortalRepository.extractAuthorizationError("""{"js":{"status":1,"msg":"Wrong MAC address"}}""")
+                ?.contains("Wrong MAC address") == true
+        )
+        assertTrue(
+            StalkerPortalRepository.extractAuthorizationError("""{"error":"Unauthorized device"}""")
+                ?.contains("Unauthorized device") == true
+        )
+        assertNull(
+            StalkerPortalRepository.extractAuthorizationError("""{"js":{"token":"validtoken","status":0}}""")
+        )
+    }
 }

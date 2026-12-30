@@ -306,4 +306,5 @@
     <string name="stalker_connect_load">Connect &amp; Load</string>
     <string name="stalker_disconnect">Disconnect</string>
     <string name="stalker_connecting">Connecting to portal…</string>
+    <string name="stalker_retry_connection">Retry Connection</string>
 </resources>

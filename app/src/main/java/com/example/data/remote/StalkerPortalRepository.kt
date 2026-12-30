@@ -30,6 +30,9 @@ import java.util.concurrent.TimeUnit
  * using the user's own Portal URL and MAC address. Does not hardcode credentials,
  * bypass access controls, or send spoofed hardware serials/device signatures.
  */
+/** Raised when a Stalker/Ministra portal explicitly rejects MAC or account authorization. */
+class StalkerAuthException(message: String) : IOException(message)
+
 class StalkerPortalRepository(
     context: Context,
     baseOkHttpClient: OkHttpClient
@@ -76,14 +79,10 @@ class StalkerPortalRepository(
         config: StalkerConfig,
         forceRefresh: Boolean = true
     ): Result<StalkerCatalogResult> = withContext(Dispatchers.IO) {
-        val normalizedUrl = normalizePortalUrl(config.portalUrl)
-            ?: return@withContext Result.failure(
-                IllegalArgumentException("Enter a valid http:// or https:// Stalker Portal URL.")
-            )
-        val normalizedMac = normalizeMacAddress(config.macAddress)
-            ?: return@withContext Result.failure(
-                IllegalArgumentException("Enter a valid MAC address (format AA:BB:CC:DD:EE:FF).")
-            )
+        val normalizedUrl = validatePortalUrl(config.portalUrl)
+            .getOrElse { return@withContext Result.failure(it) }
+        val normalizedMac = validateMacAddress(config.macAddress)
+            .getOrElse { return@withContext Result.failure(it) }
         val normalizedConfig = StalkerConfig(portalUrl = normalizedUrl, macAddress = normalizedMac)
 
         requestMutex.withLock {
@@ -98,18 +97,20 @@ class StalkerPortalRepository(
             }
 
             runCatching {
-                val (endpoint, token) = performHandshake(normalizedConfig)
+                val (endpoint, handshakeToken) = performHandshake(normalizedConfig)
                 activeEndpoint = endpoint
-                activeToken = token
+                activeToken = handshakeToken
                 activeConfig = normalizedConfig
 
-                // Standard Ministra session activation step (no spoofed serials or device signatures)
-                performGetProfile(
+                // Standard Ministra session activation step (no spoofed serials or device signatures).
+                // Inspect authorization failures instead of silently swallowing them.
+                val token = performGetProfile(
                     endpoint = endpoint,
                     mac = normalizedMac,
-                    token = token,
+                    token = handshakeToken,
                     portalBaseUrl = normalizedUrl
                 )
+                activeToken = token
 
                 val genresBody = executePortalGet(
                     endpoint = endpoint,
@@ -118,9 +119,7 @@ class StalkerPortalRepository(
                     portalBaseUrl = normalizedUrl,
                     query = "type=itv&action=get_genres&JsHttpRequest=1-xml"
                 )
-                if (isAuthorizationFailure(genresBody)) {
-                    throw IOException("Portal rejected the MAC address (Authorization failed). Verify that your MAC is registered and active.")
-                }
+                extractAuthorizationError(genresBody)?.let { throw StalkerAuthException(it) }
                 val categoriesById = parseGenres(genresBody)
 
                 val channelsBody = executePortalGet(
@@ -130,9 +129,7 @@ class StalkerPortalRepository(
                     portalBaseUrl = normalizedUrl,
                     query = "type=itv&action=get_all_channels&force_ch_link_check=&JsHttpRequest=1-xml"
                 )
-                if (isAuthorizationFailure(channelsBody)) {
-                    throw IOException("Portal rejected the MAC address (Authorization failed). Verify that your MAC is registered and active.")
-                }
+                extractAuthorizationError(channelsBody)?.let { throw StalkerAuthException(it) }
                 var catalog = parseAllChannels(channelsBody, categoriesById, normalizedUrl)
 
                 // Many Ministra servers disable get_all_channels or return empty data unless get_ordered_list is queried.
@@ -210,12 +207,13 @@ class StalkerPortalRepository(
                     activeEndpoint = endpoint
                     activeToken = token
                     activeConfig = normalizedConfig
-                    performGetProfile(
+                    token = performGetProfile(
                         endpoint = endpoint,
                         mac = normalizedMac,
                         token = token,
                         portalBaseUrl = normalizedUrl
                     )
+                    activeToken = token
                 }
 
                 val encodedCmd = URLEncoder.encode(cmd, "UTF-8")
@@ -226,7 +224,8 @@ class StalkerPortalRepository(
                     portalBaseUrl = normalizedUrl,
                     query = "type=itv&action=create_link&cmd=$encodedCmd&series=&forced_storage=0&disable_ad=0&download=0&JsHttpRequest=1-xml"
                 )
-                var resolved = if (isAuthorizationFailure(responseBody)) null else parseCreateLinkUrl(responseBody)
+                var authError = extractAuthorizationError(responseBody)
+                var resolved = if (authError != null) null else parseCreateLinkUrl(responseBody)
 
                 // Token may have expired — refresh handshake + profile once and retry create_link
                 if (resolved == null) {
@@ -235,12 +234,13 @@ class StalkerPortalRepository(
                     token = pair.second
                     activeEndpoint = endpoint
                     activeToken = token
-                    performGetProfile(
+                    token = performGetProfile(
                         endpoint = endpoint,
                         mac = normalizedMac,
                         token = token,
                         portalBaseUrl = normalizedUrl
                     )
+                    activeToken = token
                     responseBody = executePortalGet(
                         endpoint = endpoint,
                         mac = normalizedMac,
@@ -248,7 +248,11 @@ class StalkerPortalRepository(
                         portalBaseUrl = normalizedUrl,
                         query = "type=itv&action=create_link&cmd=$encodedCmd&series=&forced_storage=0&disable_ad=0&download=0&JsHttpRequest=1-xml"
                     )
-                    resolved = if (isAuthorizationFailure(responseBody)) null else parseCreateLinkUrl(responseBody)
+                    authError = extractAuthorizationError(responseBody)
+                    if (authError != null) {
+                        throw StalkerAuthException(authError)
+                    }
+                    resolved = parseCreateLinkUrl(responseBody)
                 }
 
                 resolved ?: throw IOException("Portal did not return a playable stream URL for this channel.")
@@ -271,6 +275,7 @@ class StalkerPortalRepository(
     private fun performHandshake(config: StalkerConfig): Pair<String, String> {
         val candidates = candidateEndpoints(config.portalUrl)
         var lastError: Throwable? = null
+        var authError: StalkerAuthException? = null
         for (endpoint in candidates) {
             try {
                 val body = executePortalGet(
@@ -278,18 +283,24 @@ class StalkerPortalRepository(
                     mac = config.macAddress,
                     token = null,
                     portalBaseUrl = config.portalUrl,
-                    query = "type=stb&action=handshake&token=&JsHttpRequest=1-xml"
+                    query = "type=stb&action=handshake&token=&prehash=0&JsHttpRequest=1-xml"
                 )
+                extractAuthorizationError(body)?.let { msg ->
+                    throw StalkerAuthException(msg)
+                }
                 val token = parseHandshakeToken(body)
                 if (!token.isNullOrBlank()) {
                     return endpoint to token
                 }
-                lastError = IOException("Portal handshake did not return an auth token.")
+                lastError = IOException("Portal handshake did not return an auth token. Verify that this is a valid Stalker/Ministra Portal URL.")
+            } catch (e: StalkerAuthException) {
+                authError = e
+                lastError = e
             } catch (e: IOException) {
                 lastError = e
             }
         }
-        throw lastError ?: IOException("Unable to reach Stalker Portal endpoint.")
+        throw authError ?: lastError ?: IOException("Unable to reach Stalker Portal endpoint. Check the URL and your network connection.")
     }
 
     private fun performGetProfile(
@@ -297,9 +308,8 @@ class StalkerPortalRepository(
         mac: String,
         token: String,
         portalBaseUrl: String
-    ) {
-        // Best-effort standard Ministra initialization; some lightweight servers omit profile data.
-        runCatching {
+    ): String {
+        val body = try {
             executePortalGet(
                 endpoint = endpoint,
                 mac = mac,
@@ -307,7 +317,17 @@ class StalkerPortalRepository(
                 portalBaseUrl = portalBaseUrl,
                 query = "type=stb&action=get_profile&hd=1&num_banks=2&stb_type=MAG250&client_type=STB&JsHttpRequest=1-xml"
             )
+        } catch (e: StalkerAuthException) {
+            throw e
+        } catch (_: IOException) {
+            // Some lightweight Ministra servers omit or reject optional get_profile requests without failing catalog calls.
+            return token
         }
+
+        extractAuthorizationError(body)?.let { msg ->
+            throw StalkerAuthException(msg)
+        }
+        return parseHandshakeToken(body) ?: token
     }
 
     private fun fetchOrderedListFallback(
@@ -322,7 +342,7 @@ class StalkerPortalRepository(
         val seenIds = HashSet<String>(256)
 
         for (page in 1..MAX_ORDERED_LIST_PAGES) {
-            val body = runCatching {
+            val body = try {
                 executePortalGet(
                     endpoint = endpoint,
                     mac = mac,
@@ -330,10 +350,14 @@ class StalkerPortalRepository(
                     portalBaseUrl = portalBaseUrl,
                     query = "type=itv&action=get_ordered_list&genre=*&force_ch_link_check=&fav=0&sortby=number&hd=0&p=$page&JsHttpRequest=1-xml"
                 )
-            }.getOrNull() ?: break
+            } catch (e: StalkerAuthException) {
+                throw e
+            } catch (_: IOException) {
+                break
+            }
 
-            if (isAuthorizationFailure(body)) {
-                throw IOException("Portal rejected the MAC address (Authorization failed). Verify that your MAC is registered and active.")
+            extractAuthorizationError(body)?.let { msg ->
+                throw StalkerAuthException(msg)
             }
 
             val pageResult = parseAllChannels(body, categoriesById, portalBaseUrl)
@@ -384,7 +408,18 @@ class StalkerPortalRepository(
 
         httpClient.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("Portal returned HTTP ${response.code}.")
+                when (response.code) {
+                    401, 403 -> throw StalkerAuthException(
+                        "Portal rejected authorization (HTTP ${response.code}). Verify that your MAC address is registered and active."
+                    )
+                    404 -> throw IOException(
+                        "Stalker Portal API endpoint not found (HTTP 404). Verify the Portal URL."
+                    )
+                    in 500..599 -> throw IOException(
+                        "Stalker Portal server error (HTTP ${response.code}). Please try again later."
+                    )
+                    else -> throw IOException("Portal returned HTTP ${response.code}.")
+                }
             }
             val body = response.body ?: throw IOException("Portal returned an empty response.")
             val text = readBoundedUtf8(body.byteStream(), MAX_RESPONSE_BYTES)
@@ -507,29 +542,63 @@ class StalkerPortalRepository(
         const val CMD_PREFIX = "stalker_cmd://"
 
         private val MAC_REGEX = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+        private const val ZERO_MAC = "00:00:00:00:00:00"
+        private const val BROADCAST_MAC = "FF:FF:FF:FF:FF:FF"
 
         fun isStalkerChannel(streamId: String): Boolean = streamId.startsWith(ID_PREFIX)
 
-        fun normalizePortalUrl(rawInput: String): String? {
-            val trimmed = rawInput.trim()
+        fun validatePortalUrl(rawInput: String): Result<String> {
+            val raw = rawInput.trim()
+            if (raw.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Enter a Stalker Portal URL."))
+            }
+            val cleaned = raw
+                .substringBefore('#')
+                .substringBefore('?')
+                .trimEnd('/')
                 .removeSuffix("/server/load.php")
                 .removeSuffix("/portal.php")
-                .removeSuffix("/c/")
+                .removeSuffix("/c/index.html")
                 .removeSuffix("/c")
                 .trimEnd('/')
-            if (trimmed.isEmpty()) return null
-            val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return null
-            val scheme = parsed.scheme?.lowercase(Locale.US) ?: return null
-            if (scheme != "http" && scheme != "https") return null
+            if (cleaned.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Enter a valid http:// or https:// Stalker Portal URL."))
+            }
+            val parsed = runCatching { URI(cleaned) }.getOrNull()
+                ?: return Result.failure(IllegalArgumentException("Portal URL format is invalid. Check for spaces or invalid characters."))
+            val scheme = parsed.scheme?.lowercase(Locale.US)
+            if (scheme != "http" && scheme != "https") {
+                return Result.failure(IllegalArgumentException("Portal URL must start with http:// or https://."))
+            }
             val host = parsed.host?.trim().orEmpty()
-            if (host.isEmpty() || host.contains(' ')) return null
-            return trimmed
+            if (host.isEmpty() || host.contains(' ')) {
+                return Result.failure(IllegalArgumentException("Portal URL must include a valid server hostname or IP address."))
+            }
+            return Result.success(cleaned)
         }
 
-        fun normalizeMacAddress(rawInput: String): String? {
-            val cleaned = rawInput.trim().replace('-', ':').uppercase(Locale.US)
-            return if (MAC_REGEX.matches(cleaned)) cleaned else null
+        fun validateMacAddress(rawInput: String): Result<String> {
+            val raw = rawInput.trim()
+            if (raw.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Enter your registered MAC address (AA:BB:CC:DD:EE:FF)."))
+            }
+            val cleaned = raw.replace('-', ':').uppercase(Locale.US)
+            if (!MAC_REGEX.matches(cleaned)) {
+                return Result.failure(
+                    IllegalArgumentException("Invalid MAC address format. Use AA:BB:CC:DD:EE:FF (hex digits 0-9, A-F).")
+                )
+            }
+            if (cleaned == ZERO_MAC || cleaned == BROADCAST_MAC) {
+                return Result.failure(
+                    IllegalArgumentException("Enter a valid registered device MAC address (not $cleaned).")
+                )
+            }
+            return Result.success(cleaned)
         }
+
+        fun normalizePortalUrl(rawInput: String): String? = validatePortalUrl(rawInput).getOrNull()
+
+        fun normalizeMacAddress(rawInput: String): String? = validateMacAddress(rawInput).getOrNull()
 
         internal fun candidateEndpoints(normalizedBaseUrl: String): List<String> = listOf(
             "$normalizedBaseUrl/server/load.php",
@@ -541,10 +610,67 @@ class StalkerPortalRepository(
             root.optJSONObject("js")?.optString("token")?.takeIf { it.isNotBlank() && it != "null" }
         }.getOrNull()
 
-        internal fun isAuthorizationFailure(body: String): Boolean {
+        internal fun isAuthorizationFailure(body: String): Boolean =
+            extractAuthorizationError(body) != null
+
+        internal fun extractAuthorizationError(body: String): String? {
             val trimmed = body.trim()
-            return trimmed.startsWith("Authorization failed", ignoreCase = true) ||
-                trimmed.equals("Forbidden", ignoreCase = true)
+            if (trimmed.isEmpty()) return null
+
+            if (trimmed.startsWith("{")) {
+                val root = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+                val topError = root.optString("error").trim()
+                if (topError.isNotEmpty() && topError != "null") {
+                    return "Portal authorization error: $topError"
+                }
+                val js = root.optJSONObject("js") ?: return null
+                val blockedRaw = js.opt("blocked")?.toString()?.trim().orEmpty()
+                val isBlocked = blockedRaw == "1" || blockedRaw.equals("true", ignoreCase = true)
+                val statusCode = js.opt("status")?.toString()?.trim()?.toIntOrNull()
+                val blockMsg = js.optString("block_msg").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val msg = js.optString("msg").trim().takeIf { it.isNotEmpty() && it != "null" }
+                    ?: js.optString("error").trim().takeIf { it.isNotEmpty() && it != "null" }
+
+                if (isBlocked) {
+                    val detail = blockMsg ?: msg
+                    return if (detail != null) {
+                        "Portal account is blocked: $detail"
+                    } else {
+                        "Portal reported that this MAC address is blocked or inactive."
+                    }
+                }
+                if (statusCode != null && statusCode > 0 && msg != null) {
+                    return "Portal rejected authorization: $msg"
+                }
+                if (msg != null && (
+                        msg.contains("authorization", ignoreCase = true) ||
+                            msg.contains("access denied", ignoreCase = true) ||
+                            msg.contains("expired", ignoreCase = true) ||
+                            msg.contains("blocked", ignoreCase = true) ||
+                            msg.contains("disabled", ignoreCase = true) ||
+                            msg.contains("mac", ignoreCase = true)
+                        )
+                ) {
+                    return "Portal rejected authorization: $msg"
+                }
+                return null
+            }
+
+            if (trimmed.startsWith("Authorization failed", ignoreCase = true)) {
+                return "MAC address was rejected by the portal (Authorization failed). Verify that your MAC is registered and active on this portal."
+            }
+            if (trimmed.equals("Forbidden", ignoreCase = true) ||
+                trimmed.startsWith("Access denied", ignoreCase = true)
+            ) {
+                return "Portal denied access for this MAC address. Verify your account status with your provider."
+            }
+            if (trimmed.contains("wrong mac", ignoreCase = true) ||
+                trimmed.contains("invalid mac", ignoreCase = true) ||
+                trimmed.contains("unregistered mac", ignoreCase = true)
+            ) {
+                return "Portal reported an invalid or unregistered MAC address. Check the MAC address in your account."
+            }
+            return null
         }
 
         internal fun parseTotalItems(jsonBody: String): Int? = runCatching {

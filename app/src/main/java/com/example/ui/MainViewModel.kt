@@ -259,11 +259,24 @@ class MainViewModel(
         initStalkerPortal()
     }
 
+    private fun stalkerConfigFromSecrets(): StalkerConfig? {
+        val rawUrl = BuildConfig.STALKER_PORTAL_URL.trim()
+        val rawMac = BuildConfig.STALKER_MAC_ADDRESS.trim()
+        if (rawUrl.isEmpty() || rawMac.isEmpty()) return null
+        if (rawUrl == "MY_STALKER_PORTAL_URL" || rawMac == "MY_STALKER_MAC_ADDRESS") {
+            return null
+        }
+        val normalizedUrl = StalkerPortalRepository.normalizePortalUrl(rawUrl) ?: return null
+        val normalizedMac = StalkerPortalRepository.normalizeMacAddress(rawMac) ?: return null
+        return StalkerConfig(portalUrl = normalizedUrl, macAddress = normalizedMac)
+    }
+
     private fun initStalkerPortal() {
         val repo = stalkerPortalRepository ?: return
-        val store = credentialStore ?: return
         viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) { store.getStalkerConfig() } ?: return@launch
+            val saved = withContext(Dispatchers.IO) { credentialStore?.getStalkerConfig() }
+                ?: stalkerConfigFromSecrets()
+                ?: return@launch
             activeStalkerConfig = saved
             _uiState.update {
                 it.copy(
@@ -287,44 +300,42 @@ class MainViewModel(
     }
 
     fun connectStalkerPortal(rawPortalUrl: String, rawMacAddress: String) {
-        val normalizedUrl = StalkerPortalRepository.normalizePortalUrl(rawPortalUrl)
-        if (normalizedUrl == null) {
-            _uiState.update {
-                it.copy(stalkerErrorMessage = "Enter a valid http:// or https:// Stalker Portal URL.")
+        val normalizedUrl = StalkerPortalRepository.validatePortalUrl(rawPortalUrl)
+            .getOrElse { err ->
+                _uiState.update {
+                    it.copy(stalkerErrorMessage = err.message ?: "Enter a valid http:// or https:// Stalker Portal URL.")
+                }
+                return
             }
-            return
-        }
-        val normalizedMac = StalkerPortalRepository.normalizeMacAddress(rawMacAddress)
-        if (normalizedMac == null) {
-            _uiState.update {
-                it.copy(stalkerErrorMessage = "Enter a valid MAC address (format AA:BB:CC:DD:EE:FF).")
+        val normalizedMac = StalkerPortalRepository.validateMacAddress(rawMacAddress)
+            .getOrElse { err ->
+                _uiState.update {
+                    it.copy(stalkerErrorMessage = err.message ?: "Enter a valid MAC address (format AA:BB:CC:DD:EE:FF).")
+                }
+                return
             }
-            return
-        }
         val config = StalkerConfig(portalUrl = normalizedUrl, macAddress = normalizedMac)
         activeStalkerConfig = config
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { credentialStore?.saveStalkerConfig(config) }
-            _uiState.update {
-                it.copy(
-                    stalkerPortalUrl = normalizedUrl,
-                    stalkerMacAddress = normalizedMac,
-                    stalkerErrorMessage = null
-                )
-            }
-            refreshStalkerInternal(config, forceRefresh = true, showLoading = true)
+        _uiState.update {
+            it.copy(
+                stalkerPortalUrl = normalizedUrl,
+                stalkerMacAddress = normalizedMac,
+                stalkerErrorMessage = null
+            )
         }
+        refreshStalkerInternal(config, forceRefresh = true, showLoading = true, persistOnSuccess = true)
     }
 
     fun refreshStalkerPortal() {
         val config = activeStalkerConfig ?: return
-        refreshStalkerInternal(config, forceRefresh = true, showLoading = true)
+        refreshStalkerInternal(config, forceRefresh = true, showLoading = true, persistOnSuccess = true)
     }
 
     private fun refreshStalkerInternal(
         config: StalkerConfig,
         forceRefresh: Boolean,
-        showLoading: Boolean
+        showLoading: Boolean,
+        persistOnSuccess: Boolean = false
     ) {
         val repo = stalkerPortalRepository ?: return
         stalkerLoadJob?.cancel()
@@ -334,8 +345,13 @@ class MainViewModel(
             }
             repo.connectAndLoadCatalog(config, forceRefresh = forceRefresh)
                 .onSuccess { catalog ->
+                    if (persistOnSuccess) {
+                        withContext(Dispatchers.IO) { credentialStore?.saveStalkerConfig(config) }
+                    }
                     _uiState.update {
                         it.copy(
+                            stalkerPortalUrl = config.portalUrl,
+                            stalkerMacAddress = config.macAddress,
                             stalkerChannels = catalog.channels,
                             stalkerCategories = catalog.categories,
                             isLoadingStalker = false,

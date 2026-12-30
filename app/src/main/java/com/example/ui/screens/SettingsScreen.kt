@@ -693,15 +693,20 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = TvTextSecondary
                 )
+                val isStalkerUrlError = stalkerErrorMessage?.contains("URL", ignoreCase = true) == true
+                val isStalkerMacError = stalkerErrorMessage?.contains("MAC", ignoreCase = true) == true
                 OutlinedTextField(
                     value = draftStalkerUrl,
                     onValueChange = { draftStalkerUrl = it },
                     label = { Text(stringResource(R.string.stalker_url_label)) },
                     placeholder = { Text(stringResource(R.string.stalker_url_placeholder)) },
+                    isError = isStalkerUrlError,
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = TvCrimson,
                         unfocusedBorderColor = TvCardBorder,
+                        errorBorderColor = TvCrimson,
+                        errorLabelColor = TvCrimson,
                         focusedLabelColor = TvTextPrimary,
                         unfocusedLabelColor = TvTextMuted,
                         focusedTextColor = TvTextPrimary,
@@ -717,10 +722,13 @@ fun SettingsScreen(
                     onValueChange = { draftStalkerMac = it },
                     label = { Text(stringResource(R.string.stalker_mac_label)) },
                     placeholder = { Text(stringResource(R.string.stalker_mac_placeholder)) },
+                    isError = isStalkerMacError,
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = TvCrimson,
                         unfocusedBorderColor = TvCardBorder,
+                        errorBorderColor = TvCrimson,
+                        errorLabelColor = TvCrimson,
                         focusedLabelColor = TvTextPrimary,
                         unfocusedLabelColor = TvTextMuted,
                         focusedTextColor = TvTextPrimary,
@@ -749,13 +757,22 @@ fun SettingsScreen(
                         onClick = { onConnectStalker(draftStalkerUrl, draftStalkerMac) },
                         testTag = "settings_stalker_connect_button"
                     )
-                    if (stalkerPortalUrl.isNotBlank()) {
+                    if (!stalkerErrorMessage.isNullOrBlank() && !isLoadingStalker) {
+                        TvActionButton(
+                            label = stringResource(R.string.stalker_retry_connection),
+                            icon = Icons.Filled.Refresh,
+                            onClick = { onConnectStalker(draftStalkerUrl, draftStalkerMac) },
+                            testTag = "settings_stalker_retry_button"
+                        )
+                    } else if (stalkerPortalUrl.isNotBlank()) {
                         TvActionButton(
                             label = stringResource(R.string.m3u_reload),
                             icon = Icons.Filled.Refresh,
                             onClick = onRefreshStalker,
                             testTag = "settings_stalker_reload_button"
                         )
+                    }
+                    if (stalkerPortalUrl.isNotBlank()) {
                         TvActionButton(
                             label = stringResource(R.string.stalker_disconnect),
                             icon = Icons.Filled.DeleteOutline,
