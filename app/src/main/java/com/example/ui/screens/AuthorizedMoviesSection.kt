@@ -397,10 +397,11 @@ fun AuthorizedMoviesFeedContent(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(
-                            items = filtered,
-                            key = { "am_${it.id}" },
+                            count = filtered.size,
+                            key = { idx -> "am_${filtered[idx].id}_$idx" },
                             contentType = { "authorized_movie_card" }
-                        ) { movie ->
+                        ) { idx ->
+                            val movie = filtered[idx]
                             val subtitle = listOf(movie.category, movie.language, movie.year)
                                 .filter { it.isNotBlank() }
                                 .distinct()
@@ -412,7 +413,7 @@ fun AuthorizedMoviesFeedContent(
                                 imageUrl = movie.backdropUrl ?: movie.posterUrl,
                                 badgeText = movie.duration.ifBlank { null },
                                 aspectRatio = 16f / 9f,
-                                cardWidth = 212.dp,
+                                cardWidth = null,
                                 fallbackIcon = Icons.Filled.Movie,
                                 showSubtitleBelow = subtitle != null,
                                 testTag = "authorized_movie_card_${movie.id}",

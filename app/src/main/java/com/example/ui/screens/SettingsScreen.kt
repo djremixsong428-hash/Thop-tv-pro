@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -121,13 +122,35 @@ fun SettingsScreen(
     onOpenUpdateDialog: () -> Unit = {},
     onDownloadApk: () -> Unit = {},
     onCopyDownloadLink: (String) -> Unit = {},
-    onOpenExternalUrl: (String) -> Unit = {}
+    onOpenExternalUrl: (String) -> Unit = {},
+    m3uPlaylistUrl: String = "",
+    m3uChannelCount: Int = 0,
+    m3uEpgUrl: String? = null,
+    isLoadingM3u: Boolean = false,
+    m3uErrorMessage: String? = null,
+    onSaveM3uUrl: (String) -> Unit = {},
+    onRefreshM3u: () -> Unit = {},
+    onClearM3u: () -> Unit = {},
+    preferredPlayerId: String = "internal",
+    onSelectPreferredPlayer: (String) -> Unit = {},
+    onCopyM3uUrlForDesktop: (String) -> Unit = {},
+    stalkerPortalUrl: String = "",
+    stalkerMacAddress: String = "",
+    stalkerChannelCount: Int = 0,
+    isLoadingStalker: Boolean = false,
+    stalkerErrorMessage: String? = null,
+    onConnectStalker: (portalUrl: String, macAddress: String) -> Unit = { _, _ -> },
+    onRefreshStalker: () -> Unit = {},
+    onClearStalker: () -> Unit = {}
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
     val friendlyRepoUrl = remember(connectedGitHubRepo, updateFeedUrl) {
         if (connectedGitHubRepo.isNotBlank()) "https://github.com/$connectedGitHubRepo" else updateFeedUrl
     }
     var draftUpdateUrl by remember(friendlyRepoUrl) { mutableStateOf(friendlyRepoUrl) }
+    var draftM3uUrl by remember(m3uPlaylistUrl) { mutableStateOf(m3uPlaylistUrl) }
+    var draftStalkerUrl by remember(stalkerPortalUrl) { mutableStateOf(stalkerPortalUrl) }
+    var draftStalkerMac by remember(stalkerMacAddress) { mutableStateOf(stalkerMacAddress) }
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
     val githubInputFocusRequester = remember { FocusRequester() }
@@ -312,6 +335,40 @@ fun SettingsScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
+                        text = stringResource(R.string.settings_preferred_player_label),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TvTextSecondary
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_preferred_player_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvTextMuted
+                    )
+                    val playerCtx = androidx.compose.ui.platform.LocalContext.current
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.example.ui.player.ExternalPlayerApp.entries.forEach { app ->
+                            val isInstalled = app.packageName == null ||
+                                com.example.ui.player.ExternalPlayerLauncher.isInstalled(playerCtx, app)
+                            val shortName = when (app) {
+                                com.example.ui.player.ExternalPlayerApp.INTERNAL -> "Built-in"
+                                com.example.ui.player.ExternalPlayerApp.CHOOSER -> "Choose App"
+                                else -> if (isInstalled) "${app.displayName} ✓" else app.displayName
+                            }
+                            TvCategoryChip(
+                                label = shortName,
+                                selected = preferredPlayerId == app.id,
+                                onClick = { onSelectPreferredPlayer(app.id) },
+                                testTag = "settings_player_${app.id}"
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
                         text = stringResource(R.string.settings_stream_format),
                         style = MaterialTheme.typography.titleMedium,
                         color = TvTextSecondary
@@ -436,6 +493,279 @@ fun SettingsScreen(
                         onClick = { showLogoutDialog = true },
                         testTag = "settings_logout_button"
                     )
+                }
+            }
+        }
+
+        // M3U / M3U8 Live TV Playlist Card
+        Surface(
+            color = TvSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(
+                1.dp,
+                if (m3uChannelCount > 0) TvLiveGreen.copy(alpha = 0.45f) else TvCardBorder
+            ),
+            modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.m3u_settings_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TvTextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isLoadingM3u) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = TvCrimson,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.m3u_loading),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TvTextSecondary
+                            )
+                        }
+                    } else if (m3uChannelCount > 0) {
+                        Surface(
+                            color = TvLiveGreen.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, TvLiveGreen.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = stringResource(R.string.m3u_channels_count, m3uChannelCount),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TvLiveGreen,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.m3u_settings_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TvTextSecondary
+                )
+                OutlinedTextField(
+                    value = draftM3uUrl,
+                    onValueChange = { draftM3uUrl = it },
+                    label = { Text(stringResource(R.string.m3u_url_label)) },
+                    placeholder = { Text(stringResource(R.string.m3u_url_placeholder)) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = TvCrimson,
+                        unfocusedBorderColor = TvCardBorder,
+                        focusedLabelColor = TvTextPrimary,
+                        unfocusedLabelColor = TvTextMuted,
+                        focusedTextColor = TvTextPrimary,
+                        unfocusedTextColor = TvTextPrimary,
+                        cursorColor = TvCrimson
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_m3u_url_input")
+                )
+                if (!m3uEpgUrl.isNullOrBlank()) {
+                    Text(
+                        text = stringResource(R.string.m3u_epg_detected, m3uEpgUrl),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvLiveGreen
+                    )
+                }
+                if (!m3uErrorMessage.isNullOrBlank()) {
+                    Text(
+                        text = m3uErrorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvCrimson
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TvActionButton(
+                        label = stringResource(R.string.m3u_save_load),
+                        icon = Icons.Filled.Refresh,
+                        isPrimary = true,
+                        onClick = { onSaveM3uUrl(draftM3uUrl) },
+                        testTag = "settings_m3u_save_button"
+                    )
+                    if (m3uPlaylistUrl.isNotBlank()) {
+                        TvActionButton(
+                            label = stringResource(R.string.m3u_reload),
+                            icon = Icons.Filled.Refresh,
+                            onClick = onRefreshM3u,
+                            testTag = "settings_m3u_reload_button"
+                        )
+                        TvActionButton(
+                            label = stringResource(R.string.m3u_copy_for_desktop),
+                            icon = Icons.Filled.Code,
+                            onClick = { onCopyM3uUrlForDesktop(m3uPlaylistUrl) },
+                            testTag = "settings_m3u_copy_desktop_button"
+                        )
+                        TvActionButton(
+                            label = stringResource(R.string.m3u_clear),
+                            icon = Icons.Filled.DeleteOutline,
+                            onClick = {
+                                draftM3uUrl = ""
+                                onClearM3u()
+                            },
+                            testTag = "settings_m3u_clear_button"
+                        )
+                    }
+                }
+            }
+        }
+
+        // Stalker Portal (Ministra / MAG) Card — user enters their own authorized Portal URL & MAC
+        Surface(
+            color = TvSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(
+                1.dp,
+                if (stalkerChannelCount > 0) TvLiveGreen.copy(alpha = 0.45f) else TvCardBorder
+            ),
+            modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.stalker_settings_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TvTextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isLoadingStalker) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = TvCrimson,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.stalker_connecting),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TvTextSecondary
+                            )
+                        }
+                    } else if (stalkerChannelCount > 0) {
+                        Surface(
+                            color = TvLiveGreen.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, TvLiveGreen.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = stringResource(R.string.m3u_channels_count, stalkerChannelCount),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TvLiveGreen,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.stalker_settings_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TvTextSecondary
+                )
+                OutlinedTextField(
+                    value = draftStalkerUrl,
+                    onValueChange = { draftStalkerUrl = it },
+                    label = { Text(stringResource(R.string.stalker_url_label)) },
+                    placeholder = { Text(stringResource(R.string.stalker_url_placeholder)) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = TvCrimson,
+                        unfocusedBorderColor = TvCardBorder,
+                        focusedLabelColor = TvTextPrimary,
+                        unfocusedLabelColor = TvTextMuted,
+                        focusedTextColor = TvTextPrimary,
+                        unfocusedTextColor = TvTextPrimary,
+                        cursorColor = TvCrimson
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_stalker_url_input")
+                )
+                OutlinedTextField(
+                    value = draftStalkerMac,
+                    onValueChange = { draftStalkerMac = it },
+                    label = { Text(stringResource(R.string.stalker_mac_label)) },
+                    placeholder = { Text(stringResource(R.string.stalker_mac_placeholder)) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = TvCrimson,
+                        unfocusedBorderColor = TvCardBorder,
+                        focusedLabelColor = TvTextPrimary,
+                        unfocusedLabelColor = TvTextMuted,
+                        focusedTextColor = TvTextPrimary,
+                        unfocusedTextColor = TvTextPrimary,
+                        cursorColor = TvCrimson
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_stalker_mac_input")
+                )
+                if (!stalkerErrorMessage.isNullOrBlank()) {
+                    Text(
+                        text = stalkerErrorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TvCrimson
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TvActionButton(
+                        label = stringResource(R.string.stalker_connect_load),
+                        icon = Icons.Filled.Shield,
+                        isPrimary = true,
+                        onClick = { onConnectStalker(draftStalkerUrl, draftStalkerMac) },
+                        testTag = "settings_stalker_connect_button"
+                    )
+                    if (stalkerPortalUrl.isNotBlank()) {
+                        TvActionButton(
+                            label = stringResource(R.string.m3u_reload),
+                            icon = Icons.Filled.Refresh,
+                            onClick = onRefreshStalker,
+                            testTag = "settings_stalker_reload_button"
+                        )
+                        TvActionButton(
+                            label = stringResource(R.string.stalker_disconnect),
+                            icon = Icons.Filled.DeleteOutline,
+                            onClick = {
+                                draftStalkerUrl = ""
+                                draftStalkerMac = ""
+                                onClearStalker()
+                            },
+                            testTag = "settings_stalker_clear_button"
+                        )
+                    }
                 }
             }
         }

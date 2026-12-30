@@ -129,4 +129,37 @@ class XtreamPerformanceTest {
         )
         assertEquals(listOf(channel.directSource), fallbacks)
     }
+
+    @Test
+    fun `series parser handles non numeric season keys and deduplicates episode ids`() {
+        val raw = """
+            {
+              "info": {"name": "Anupama"},
+              "episodes": {
+                "Season 2": [
+                  {"id": "201", "episode_num": 1, "title": "Ep 1", "container_extension": "mp4"},
+                  {"id": "201", "episode_num": 1, "title": "Ep 1 Duplicate", "container_extension": "mp4"},
+                  {"id": "202", "episode_num": 2, "title": "Ep 2", "container_extension": "mp4"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val fallback = SeriesItem(
+            seriesId = "77",
+            name = "Anupama",
+            coverUrl = null,
+            backdropUrl = null,
+            categoryId = "10",
+            categoryName = "Hindi Serials",
+            plot = "",
+            genre = "Drama",
+            releaseDate = "",
+            rating = "",
+            lastModified = 0L
+        )
+        val details = XtreamJsonParser.parseSeriesDetails(raw, fallback)
+        assertEquals(1, details.seasons.size)
+        assertEquals(2, details.seasons.first().seasonNumber)
+        assertEquals(listOf("202", "201"), details.seasons.first().episodes.map { it.id })
+    }
 }

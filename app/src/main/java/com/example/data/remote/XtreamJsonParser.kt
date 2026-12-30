@@ -541,7 +541,12 @@ object XtreamJsonParser {
         val episodesObj = root?.optJSONObject("episodes")
         if (episodesObj != null) {
             val seasonKeys = episodesObj.keys().asSequence()
-                .mapNotNull { it.toIntOrNull()?.to(it) }
+                .mapIndexedNotNull { idx, key ->
+                    val seasonNum = key.toIntOrNull()
+                        ?: Regex("\\d+").find(key)?.value?.toIntOrNull()
+                        ?: (idx + 1)
+                    if (episodesObj.optJSONArray(key) != null) seasonNum to key else null
+                }
                 .sortedByDescending { it.first }
                 .toList()
             for ((seasonNum, key) in seasonKeys) {
@@ -655,10 +660,11 @@ object XtreamJsonParser {
     ): List<EpisodeItem> {
         val len = epArray.length()
         val episodes = ArrayList<Pair<EpisodeItem, Long>>(len)
+        val seenIds = HashSet<String>(len)
         for (i in 0 until len) {
             val ep = epArray.optJSONObject(i) ?: continue
             val epId = ep.optCleanString("id")
-            if (epId.isEmpty()) continue
+            if (epId.isEmpty() || !seenIds.add(epId)) continue
             val epInfo = ep.optJSONObject("info")
             val epNum = ep.optInt("episode_num", i + 1)
             val epTitle = ep.optCleanString("title").ifBlank { "Episode $epNum" }

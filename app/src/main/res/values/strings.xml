@@ -77,6 +77,7 @@
     <!-- Sections -->
     <string name="section_continue_watching">Continue Watching</string>
     <string name="section_recently_watched">Recently Watched</string>
+    <string name="section_recently_watched_channels">Recently Watched Channels</string>
     <string name="section_favorites">My Favorites</string>
     <string name="section_whats_new">What\'s New</string>
     <string name="section_latest_serials">Latest Serials</string>
@@ -148,6 +149,9 @@
     <string name="error_playback_title">Playback Error</string>
     <string name="error_playback_body">This stream could not be played. Try switching live stream format (HLS/TS) in Settings or verify your provider connection.</string>
     <string name="status_syncing_latest">Syncing latest…</string>
+    <string name="loading_movies">Loading movies…</string>
+    <string name="loading_series">Loading TV serials…</string>
+    <string name="action_retry_provider">Reload from Provider</string>
 
     <!-- App Updates & GitHub Integration -->
     <string name="settings_updates_section">GitHub Integration &amp; Releases</string>
@@ -269,4 +273,37 @@
     <string name="movies_feed_checking">Loading authorized Movies feed…</string>
     <string name="movies_feed_no_playback_url">No authorized playback URL</string>
     <string name="movies_feed_badge_count">%1$d titles</string>
+
+    <!-- M3U / M3U8 Live TV Playlist -->
+    <string name="m3u_settings_title">M3U Live TV Playlist</string>
+    <string name="m3u_settings_desc">Load Live TV channels, logos, categories, and optional XMLTV EPG from a standard .m3u or .m3u8 playlist URL using the built-in ExoPlayer.</string>
+    <string name="m3u_url_label">Playlist URL (.m3u / .m3u8)</string>
+    <string name="m3u_url_placeholder">https://example.com/playlist.m3u</string>
+    <string name="m3u_save_load">Save &amp; Load</string>
+    <string name="m3u_reload">Reload</string>
+    <string name="m3u_clear">Clear</string>
+    <string name="m3u_loading">Loading playlist…</string>
+    <string name="m3u_channels_count">%1$d channels</string>
+    <string name="m3u_epg_detected">EPG detected: %1$s</string>
+    <string name="player_channels_button">Channels</string>
+    <string name="player_channels_title">Live Channels</string>
+    <string name="cd_open_channel_list">Open channel list</string>
+    <string name="player_open_external_button">Open in Player</string>
+    <string name="player_open_external_short">Player</string>
+    <string name="external_player_dialog_title">Open in External Player</string>
+    <string name="external_player_dialog_desc">Play this stream in TiviMate, OTT Navigator, Sparkle TV, or another installed Android player. For AuthoIPTV (desktop), copy the stream or playlist URL.</string>
+    <string name="settings_preferred_player_label">Preferred Video Player</string>
+    <string name="settings_preferred_player_desc">Choose whether Live TV opens in the built-in ExoPlayer or launches TiviMate, OTT Navigator, or Sparkle TV if installed. AuthoIPTV is desktop-only — use Copy Playlist URL.</string>
+    <string name="m3u_copy_for_desktop">Copy URL (AuthoIPTV)</string>
+
+    <!-- Stalker Portal (Ministra) -->
+    <string name="stalker_settings_title">Stalker Portal (MAG)</string>
+    <string name="stalker_settings_desc">Connect your own authorized Stalker Portal (Ministra) IPTV middleware using your Portal URL and MAC address. Credentials are encrypted with Android Keystore.</string>
+    <string name="stalker_url_label">Portal URL</string>
+    <string name="stalker_url_placeholder">https://portal.example.com/stalker_portal/c/</string>
+    <string name="stalker_mac_label">MAC Address</string>
+    <string name="stalker_mac_placeholder">AA:BB:CC:DD:EE:FF</string>
+    <string name="stalker_connect_load">Connect &amp; Load</string>
+    <string name="stalker_disconnect">Disconnect</string>
+    <string name="stalker_connecting">Connecting to portal…</string>
 </resources>

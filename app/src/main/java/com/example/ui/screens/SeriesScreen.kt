@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +86,9 @@ fun SeriesScreen(
     customStreamUrl: String = "",
     onSaveCustomStream: (name: String, normalizedUrl: String) -> Unit = { _, _ -> },
     onPlayCustomStream: (name: String, url: String) -> Unit = { _, _ -> },
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
+    onRetrySection: (() -> Unit)? = null,
     firstContentFocusRequester: FocusRequester? = null,
     topNavFocusRequester: FocusRequester? = null
 ) {
@@ -201,7 +205,7 @@ fun SeriesScreen(
             ) {
                 itemsIndexed(
                     items = activeChannelGroup.series,
-                    key = { _, s -> s.seriesId },
+                    key = { idx, s -> "${s.seriesId}_$idx" },
                     contentType = { _, _ -> "series_widescreen_card" }
                 ) { index, series ->
                     val isFav = XtreamRepository.compositeKey(ContentType.SERIES, series.seriesId) in favoriteKeys
@@ -211,7 +215,7 @@ fun SeriesScreen(
                         imageUrl = series.backdropUrl ?: series.coverUrl,
                         bottomCenterBadge = if (index < 4) recentlyAddedLabel else null,
                         aspectRatio = 16f / 9f,
-                        cardWidth = 212.dp,
+                        cardWidth = null,
                         fallbackIcon = Icons.Filled.Tv,
                         isFavorite = isFav,
                         showSubtitleBelow = false,
@@ -294,11 +298,37 @@ fun SeriesScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (channelGroups.isEmpty()) {
+            if (isLoading && seriesList.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = TvBadgeRed,
+                            strokeWidth = 3.dp
+                        )
+                        Text(
+                            text = stringResource(R.string.loading_series),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TvTextSecondary
+                        )
+                    }
+                }
+            } else if (channelGroups.isEmpty()) {
                 EmptyStatePanel(
                     icon = Icons.Filled.Tv,
-                    title = stringResource(R.string.empty_category_title),
-                    subtitle = stringResource(R.string.empty_category_body)
+                    title = if (errorMessage != null) "TV Serials Unavailable" else stringResource(R.string.empty_category_title),
+                    subtitle = errorMessage ?: stringResource(R.string.empty_category_body),
+                    actionLabel = if (onRetrySection != null && (errorMessage != null || seriesList.isEmpty())) {
+                        stringResource(R.string.action_retry_provider)
+                    } else null,
+                    onAction = if (errorMessage != null || seriesList.isEmpty()) onRetrySection else null,
+                    actionFocusRequester = firstContentFocusRequester,
+                    upFocusRequester = topNavFocusRequester
                 )
             } else {
                 LazyVerticalGrid(

@@ -240,6 +240,12 @@ class XtreamRepository(
             }
         }
 
+    data class SectionLoadResult(
+        val snapshot: CatalogSnapshot,
+        val hasItems: Boolean,
+        val skippedDuplicate: Boolean = false
+    )
+
     /**
      * Lazy per-section loader: fetches ONLY Live TV, Movies, or Series on demand
      * and persists the section into Room so opening one tab never downloads the entire IPTV catalog.
@@ -248,27 +254,43 @@ class XtreamRepository(
         credentials: XtreamCredentials,
         section: CatalogSection,
         existingCatalog: CatalogSnapshot? = null
-    ): Result<CatalogSnapshot> = withContext(Dispatchers.IO) {
+    ): Result<CatalogSnapshot> =
+        loadSectionCatalogDetailed(credentials, section, existingCatalog).map { it.snapshot }
+
+    suspend fun loadSectionCatalogDetailed(
+        credentials: XtreamCredentials,
+        section: CatalogSection,
+        existingCatalog: CatalogSnapshot? = null
+    ): Result<SectionLoadResult> = withContext(Dispatchers.IO) {
         val mutex = sectionMutexes.getValue(section)
         if (!mutex.tryLock()) {
-            // Duplicate request prevented: return current snapshot without launching another HTTP call
-            return@withContext Result.success(existingCatalog ?: CatalogSnapshot())
+            // Duplicate request prevented: report skippedDuplicate so caller never locks loadedSections prematurely
+            val current = existingCatalog ?: CatalogSnapshot()
+            return@withContext Result.success(
+                SectionLoadResult(snapshot = current, hasItems = false, skippedDuplicate = true)
+            )
         }
         try {
             runCatching {
                 val apiUrl = XtreamUrlBuilder.playerApiUrl(credentials.serverUrl)
                 var merged = existingCatalog ?: CatalogSnapshot()
+                var hasItems = false
                 when (section) {
                     CatalogSection.LIVE -> {
                         val cats = XtreamJsonParser.parseCategories(
-                            fetchActionText(apiUrl, credentials, "get_live_categories"),
+                            fetchActionTextStrict(apiUrl, credentials, "get_live_categories"),
                             ContentType.LIVE
                         ).filter { com.example.data.remote.HindiMarathiFilter.isAllowedCategory(it.name) }
                         val catMap = cats.associate { it.id to it.name }
-                        val channels = withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
-                            fetchLiveByCategories(apiUrl, credentials, cats, catMap, catMap.keys)
-                        }.orEmpty()
+                        val channels = if (cats.isEmpty()) {
+                            emptyList()
+                        } else {
+                            withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
+                                fetchLiveByCategories(apiUrl, credentials, cats, catMap, catMap.keys)
+                            } ?: throw java.net.SocketTimeoutException("Timed out loading Live TV channels.")
+                        }
                         if (channels.isNotEmpty()) {
+                            hasItems = true
                             val usedIds = channels.mapTo(HashSet()) { it.categoryId }
                             val usedCats = cats.filter { it.id in usedIds }
                             merged = merged.copy(liveCategories = usedCats, liveChannels = channels)
@@ -281,20 +303,25 @@ class XtreamRepository(
                     }
                     CatalogSection.MOVIES -> {
                         val cats = XtreamJsonParser.parseCategories(
-                            fetchActionText(apiUrl, credentials, "get_vod_categories"),
+                            fetchActionTextStrict(apiUrl, credentials, "get_vod_categories"),
                             ContentType.MOVIE
                         ).filter { com.example.data.remote.HindiMarathiFilter.isAllowedCategory(it.name) }
                         val catMap = cats.associate { it.id to it.name }
-                        val movies = withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
-                            fetchMoviesByCategories(apiUrl, credentials, cats, catMap, catMap.keys)
-                        }.orEmpty()
-                            .map { it to (it.streamId.toLongOrNull() ?: 0L) }
-                            .sortedWith(
-                                compareByDescending<Pair<MovieItem, Long>> { it.first.added }
-                                    .thenByDescending { it.second }
-                            )
-                            .map { it.first }
+                        val movies = if (cats.isEmpty()) {
+                            emptyList()
+                        } else {
+                            (withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
+                                fetchMoviesByCategories(apiUrl, credentials, cats, catMap, catMap.keys)
+                            } ?: throw java.net.SocketTimeoutException("Timed out loading movies."))
+                                .map { it to (it.streamId.toLongOrNull() ?: 0L) }
+                                .sortedWith(
+                                    compareByDescending<Pair<MovieItem, Long>> { it.first.added }
+                                        .thenByDescending { it.second }
+                                )
+                                .map { it.first }
+                        }
                         if (movies.isNotEmpty()) {
+                            hasItems = true
                             val usedIds = movies.mapTo(HashSet()) { it.categoryId }
                             val usedCats = cats.filter { it.id in usedIds }
                             merged = merged.copy(movieCategories = usedCats, movies = movies)
@@ -307,20 +334,25 @@ class XtreamRepository(
                     }
                     CatalogSection.SERIES -> {
                         val cats = XtreamJsonParser.parseCategories(
-                            fetchActionText(apiUrl, credentials, "get_series_categories"),
+                            fetchActionTextStrict(apiUrl, credentials, "get_series_categories"),
                             ContentType.SERIES
                         ).filter { com.example.data.remote.HindiMarathiFilter.isAllowedCategory(it.name) }
                         val catMap = cats.associate { it.id to it.name }
-                        val series = withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
-                            fetchSeriesByCategories(apiUrl, credentials, cats, catMap, catMap.keys)
-                        }.orEmpty()
-                            .map { it to (it.seriesId.toLongOrNull() ?: 0L) }
-                            .sortedWith(
-                                compareByDescending<Pair<SeriesItem, Long>> { it.first.lastModified }
-                                    .thenByDescending { it.second }
-                            )
-                            .map { it.first }
+                        val series = if (cats.isEmpty()) {
+                            emptyList()
+                        } else {
+                            (withTimeoutOrNull(PER_SECTION_TIMEOUT_MS) {
+                                fetchSeriesByCategories(apiUrl, credentials, cats, catMap, catMap.keys)
+                            } ?: throw java.net.SocketTimeoutException("Timed out loading TV serials."))
+                                .map { it to (it.seriesId.toLongOrNull() ?: 0L) }
+                                .sortedWith(
+                                    compareByDescending<Pair<SeriesItem, Long>> { it.first.lastModified }
+                                        .thenByDescending { it.second }
+                                )
+                                .map { it.first }
+                        }
                         if (series.isNotEmpty()) {
+                            hasItems = true
                             val usedIds = series.mapTo(HashSet()) { it.categoryId }
                             val usedCats = cats.filter { it.id in usedIds }
                             merged = merged.copy(seriesCategories = usedCats, series = series)
@@ -332,7 +364,7 @@ class XtreamRepository(
                         }
                     }
                 }
-                merged
+                SectionLoadResult(snapshot = merged, hasItems = hasItems, skippedDuplicate = false)
             }.recoverCatching { throw friendlyError(it) }
         } finally {
             mutex.unlock()
@@ -551,13 +583,21 @@ class XtreamRepository(
             movieDetailsCache.get(movie.streamId)?.let { return@withContext Result.success(it) }
             runCatching {
                 val apiUrl = XtreamUrlBuilder.playerApiUrl(credentials.serverUrl)
-                val response = apiService.getVodInfo(
-                    apiUrl = apiUrl,
-                    username = credentials.username,
-                    password = credentials.password,
-                    vodId = movie.streamId
-                )
-                val body = if (response.isSuccessful) response.body()?.string().orEmpty() else ""
+                val response = executeWithRetry {
+                    apiService.getVodInfo(
+                        apiUrl = apiUrl,
+                        username = credentials.username,
+                        password = credentials.password,
+                        vodId = movie.streamId
+                    )
+                } ?: throw IOException("Unable to reach provider while loading movie details.")
+                if (!response.isSuccessful) {
+                    response.errorBody()?.close()
+                    response.body()?.close()
+                    throw IOException("Provider returned HTTP ${response.code()} for movie details.")
+                }
+                val body = response.body()?.use { it.string() }.orEmpty()
+                if (body.isBlank()) throw IOException("Provider returned empty movie details.")
                 val details = XtreamJsonParser.parseMovieDetails(body, movie)
                 if (details.plot.isNotBlank() || details.cast.isNotBlank() || details.duration.isNotBlank()) {
                     movieDetailsCache.put(movie.streamId, details)
@@ -571,13 +611,21 @@ class XtreamRepository(
             seriesDetailsCache.get(series.seriesId)?.let { return@withContext Result.success(it) }
             runCatching {
                 val apiUrl = XtreamUrlBuilder.playerApiUrl(credentials.serverUrl)
-                val response = apiService.getSeriesInfo(
-                    apiUrl = apiUrl,
-                    username = credentials.username,
-                    password = credentials.password,
-                    seriesId = series.seriesId
-                )
-                val body = if (response.isSuccessful) response.body()?.string().orEmpty() else ""
+                val response = executeWithRetry {
+                    apiService.getSeriesInfo(
+                        apiUrl = apiUrl,
+                        username = credentials.username,
+                        password = credentials.password,
+                        seriesId = series.seriesId
+                    )
+                } ?: throw IOException("Unable to reach provider while loading episodes.")
+                if (!response.isSuccessful) {
+                    response.errorBody()?.close()
+                    response.body()?.close()
+                    throw IOException("Provider returned HTTP ${response.code()} for series episodes.")
+                }
+                val body = response.body()?.use { it.string() }.orEmpty()
+                if (body.isBlank()) throw IOException("Provider returned empty series details.")
                 val details = XtreamJsonParser.parseSeriesDetails(body, series)
                 if (details.seasons.isNotEmpty() || details.plot.isNotBlank()) {
                     seriesDetailsCache.put(series.seriesId, details)
@@ -616,7 +664,9 @@ class XtreamRepository(
             isLive = true,
             channelIndex = channelIndex,
             containerExtension = "m3u8",
-            directSource = url
+            directSource = url,
+            httpUserAgent = channel.httpUserAgent,
+            httpReferer = channel.httpReferer
         )
     }
 
@@ -626,9 +676,11 @@ class XtreamRepository(
         channelIndex: Int,
         format: LiveStreamFormat
     ): PlayableMedia {
-        if (com.example.data.local.BuiltInChannels.isBuiltIn(channel.streamId) &&
-            !channel.directSource.isNullOrBlank()
-        ) {
+        val isDirectChannel = (
+            com.example.data.local.BuiltInChannels.isBuiltIn(channel.streamId) ||
+                com.example.data.remote.M3uPlaylistParser.isM3uChannel(channel.streamId)
+            ) && !channel.directSource.isNullOrBlank()
+        if (isDirectChannel) {
             return buildDirectLivePlayable(channel, channelIndex)
         }
         return PlayableMedia(
@@ -641,7 +693,9 @@ class XtreamRepository(
             isLive = true,
             channelIndex = channelIndex,
             containerExtension = format.extension,
-            directSource = channel.directSource
+            directSource = channel.directSource,
+            httpUserAgent = channel.httpUserAgent,
+            httpReferer = channel.httpReferer
         )
     }
 
@@ -838,6 +892,28 @@ class XtreamRepository(
         return response.body()?.use { body ->
             if (response.isSuccessful) body.string() else "[]"
         } ?: "[]"
+    }
+
+    private suspend fun fetchActionTextStrict(
+        apiUrl: String,
+        credentials: XtreamCredentials,
+        action: String
+    ): String {
+        val response = executeWithRetry {
+            apiService.getAction(
+                apiUrl = apiUrl,
+                username = credentials.username,
+                password = credentials.password,
+                action = action
+            )
+        } ?: throw IOException("Unable to reach provider. Check your connection and retry.")
+        if (!response.isSuccessful) {
+            response.errorBody()?.close()
+            response.body()?.close()
+            throw IOException("Provider returned HTTP ${response.code()} while loading catalog.")
+        }
+        return response.body()?.use { it.string() }
+            ?: throw IOException("Provider returned an empty response.")
     }
 
     private suspend fun <T> streamAction(

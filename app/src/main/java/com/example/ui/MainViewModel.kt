@@ -29,9 +29,14 @@ import com.example.data.model.ZdkEpisode
 import com.example.data.model.ZdkSerial
 import com.example.data.model.ZdkSerialsUiState
 import com.example.data.local.AppPreferences
+import com.example.data.model.StalkerConfig
 import com.example.data.remote.AuthorizedMoviesFeedRepository
 import com.example.data.remote.ImportedSerialsRepository
+import com.example.data.remote.M3uPlaylistParser
+import com.example.data.remote.M3uPlaylistRepository
+import com.example.data.remote.StalkerPortalRepository
 import com.example.data.remote.ZdkSerialsRepository
+import com.example.data.security.CredentialStore
 import com.example.data.repository.CatalogSection
 import com.example.data.repository.CatalogSnapshot
 import com.example.data.repository.XtreamRepository
@@ -109,13 +114,29 @@ data class TvAppUiState(
     val savedServerUrlHint: String = "",
     val savedUsernameHint: String = "",
     val isSyncingInBackground: Boolean = false,
+    val isLoadingMovies: Boolean = false,
+    val isLoadingSeries: Boolean = false,
+    val sectionErrorMovies: String? = null,
+    val sectionErrorSeries: String? = null,
     val showConnectOverlay: Boolean = false,
     val statusBannerMessage: String? = null,
     val updateState: UpdateCheckState = UpdateCheckState.Idle,
     val showUpdateDialog: Boolean = false,
     val installPermissionHint: Boolean = false,
     val updateFeedUrl: String = "",
-    val connectedGitHubRepo: String = ""
+    val connectedGitHubRepo: String = "",
+    val m3uPlaylistUrl: String = AppPreferences.DEFAULT_M3U_PLAYLIST_URL,
+    val m3uChannels: List<LiveChannel> = emptyList(),
+    val m3uCategories: List<Category> = emptyList(),
+    val m3uEpgUrl: String? = null,
+    val isLoadingM3u: Boolean = false,
+    val m3uErrorMessage: String? = null,
+    val stalkerPortalUrl: String = "",
+    val stalkerMacAddress: String = "",
+    val stalkerChannels: List<LiveChannel> = emptyList(),
+    val stalkerCategories: List<Category> = emptyList(),
+    val isLoadingStalker: Boolean = false,
+    val stalkerErrorMessage: String? = null
 )
 
 class MainViewModel(
@@ -124,7 +145,10 @@ class MainViewModel(
     private val appPreferences: AppPreferences? = null,
     private val zdkSerialsRepository: ZdkSerialsRepository? = null,
     private val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository? = null,
-    private val importedSerialsRepository: ImportedSerialsRepository? = null
+    private val importedSerialsRepository: ImportedSerialsRepository? = null,
+    private val m3uPlaylistRepository: M3uPlaylistRepository? = null,
+    private val stalkerPortalRepository: StalkerPortalRepository? = null,
+    private val credentialStore: CredentialStore? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TvAppUiState())
@@ -199,9 +223,27 @@ class MainViewModel(
             initialValue = ""
         )
 
+    val preferredPlayerId: StateFlow<String> = (
+        appPreferences?.preferredPlayerId
+            ?: kotlinx.coroutines.flow.flowOf("internal")
+        ).stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = "internal"
+        )
+
+    fun setPreferredPlayerId(playerId: String) {
+        viewModelScope.launch {
+            appPreferences?.setPreferredPlayerId(playerId)
+        }
+    }
+
     private var activeCredentials: XtreamCredentials? = null
+    private var activeStalkerConfig: StalkerConfig? = null
     private var authJob: Job? = null
     private var catalogJob: Job? = null
+    private var m3uLoadJob: Job? = null
+    private var stalkerLoadJob: Job? = null
     private val sectionJobs: MutableMap<CatalogSection, Job> = mutableMapOf()
     private val loadedSections: MutableSet<CatalogSection> = mutableSetOf()
     private var updateLoopJob: Job? = null
@@ -213,6 +255,242 @@ class MainViewModel(
         restoreSession()
         initAutoUpdateCheck()
         observeImportedSerials()
+        initM3uPlaylist()
+        initStalkerPortal()
+    }
+
+    private fun initStalkerPortal() {
+        val repo = stalkerPortalRepository ?: return
+        val store = credentialStore ?: return
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { store.getStalkerConfig() } ?: return@launch
+            activeStalkerConfig = saved
+            _uiState.update {
+                it.copy(
+                    stalkerPortalUrl = saved.portalUrl,
+                    stalkerMacAddress = saved.macAddress
+                )
+            }
+            val cached = repo.loadCached(saved)
+            if (cached != null) {
+                _uiState.update {
+                    it.copy(
+                        stalkerChannels = cached.channels,
+                        stalkerCategories = cached.categories,
+                        stalkerErrorMessage = null
+                    )
+                }
+            }
+            delay(800L)
+            refreshStalkerInternal(saved, forceRefresh = false, showLoading = cached == null)
+        }
+    }
+
+    fun connectStalkerPortal(rawPortalUrl: String, rawMacAddress: String) {
+        val normalizedUrl = StalkerPortalRepository.normalizePortalUrl(rawPortalUrl)
+        if (normalizedUrl == null) {
+            _uiState.update {
+                it.copy(stalkerErrorMessage = "Enter a valid http:// or https:// Stalker Portal URL.")
+            }
+            return
+        }
+        val normalizedMac = StalkerPortalRepository.normalizeMacAddress(rawMacAddress)
+        if (normalizedMac == null) {
+            _uiState.update {
+                it.copy(stalkerErrorMessage = "Enter a valid MAC address (format AA:BB:CC:DD:EE:FF).")
+            }
+            return
+        }
+        val config = StalkerConfig(portalUrl = normalizedUrl, macAddress = normalizedMac)
+        activeStalkerConfig = config
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { credentialStore?.saveStalkerConfig(config) }
+            _uiState.update {
+                it.copy(
+                    stalkerPortalUrl = normalizedUrl,
+                    stalkerMacAddress = normalizedMac,
+                    stalkerErrorMessage = null
+                )
+            }
+            refreshStalkerInternal(config, forceRefresh = true, showLoading = true)
+        }
+    }
+
+    fun refreshStalkerPortal() {
+        val config = activeStalkerConfig ?: return
+        refreshStalkerInternal(config, forceRefresh = true, showLoading = true)
+    }
+
+    private fun refreshStalkerInternal(
+        config: StalkerConfig,
+        forceRefresh: Boolean,
+        showLoading: Boolean
+    ) {
+        val repo = stalkerPortalRepository ?: return
+        stalkerLoadJob?.cancel()
+        stalkerLoadJob = viewModelScope.launch {
+            if (showLoading) {
+                _uiState.update { it.copy(isLoadingStalker = true, stalkerErrorMessage = null) }
+            }
+            repo.connectAndLoadCatalog(config, forceRefresh = forceRefresh)
+                .onSuccess { catalog ->
+                    _uiState.update {
+                        it.copy(
+                            stalkerChannels = catalog.channels,
+                            stalkerCategories = catalog.categories,
+                            isLoadingStalker = false,
+                            stalkerErrorMessage = null,
+                            statusBannerMessage = if (showLoading) {
+                                "Loaded ${catalog.channels.size} live channels from Stalker Portal."
+                            } else {
+                                it.statusBannerMessage
+                            }
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingStalker = false,
+                            stalkerErrorMessage = err.message ?: "Unable to connect to Stalker Portal."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearStalkerPortal() {
+        stalkerLoadJob?.cancel()
+        activeStalkerConfig = null
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { credentialStore?.clearStalkerConfig() }
+            stalkerPortalRepository?.clear()
+            _uiState.update {
+                it.copy(
+                    stalkerPortalUrl = "",
+                    stalkerMacAddress = "",
+                    stalkerChannels = emptyList(),
+                    stalkerCategories = emptyList(),
+                    isLoadingStalker = false,
+                    stalkerErrorMessage = null,
+                    statusBannerMessage = "Stalker Portal disconnected."
+                )
+            }
+        }
+    }
+
+    private fun initM3uPlaylist() {
+        val m3uRepo = m3uPlaylistRepository ?: return
+        viewModelScope.launch {
+            val savedUrl = withContext(Dispatchers.IO) {
+                appPreferences?.m3uPlaylistUrl?.first() ?: AppPreferences.DEFAULT_M3U_PLAYLIST_URL
+            }
+            _uiState.update { it.copy(m3uPlaylistUrl = savedUrl) }
+            if (savedUrl.isBlank()) return@launch
+
+            val cached = m3uRepo.loadCached(savedUrl)
+            if (cached != null) {
+                _uiState.update {
+                    it.copy(
+                        m3uChannels = cached.channels,
+                        m3uCategories = cached.categories,
+                        m3uEpgUrl = cached.epgUrl,
+                        m3uErrorMessage = null
+                    )
+                }
+            }
+            // Refresh asynchronously after initial frame so startup remains instant
+            delay(600L)
+            refreshM3uPlaylistInternal(url = savedUrl, forceRefresh = false, showLoading = cached == null)
+        }
+    }
+
+    fun saveM3uPlaylistUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
+            clearM3uPlaylist()
+            return
+        }
+        val normalized = M3uPlaylistParser.normalizePlaylistUrl(trimmed)
+        if (normalized == null) {
+            _uiState.update {
+                it.copy(m3uErrorMessage = "Enter a valid http:// or https:// M3U playlist URL.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            appPreferences?.setM3uPlaylistUrl(normalized)
+            _uiState.update {
+                it.copy(
+                    m3uPlaylistUrl = normalized,
+                    m3uErrorMessage = null
+                )
+            }
+            refreshM3uPlaylistInternal(url = normalized, forceRefresh = true, showLoading = true)
+        }
+    }
+
+    fun refreshM3uPlaylist(forceRefresh: Boolean = true) {
+        val url = _uiState.value.m3uPlaylistUrl.trim()
+        if (url.isEmpty()) return
+        refreshM3uPlaylistInternal(url = url, forceRefresh = forceRefresh, showLoading = true)
+    }
+
+    private fun refreshM3uPlaylistInternal(
+        url: String,
+        forceRefresh: Boolean,
+        showLoading: Boolean
+    ) {
+        val m3uRepo = m3uPlaylistRepository ?: return
+        m3uLoadJob?.cancel()
+        m3uLoadJob = viewModelScope.launch {
+            if (showLoading) {
+                _uiState.update { it.copy(isLoadingM3u = true, m3uErrorMessage = null) }
+            }
+            val result = m3uRepo.fetchPlaylist(url, forceRefresh = forceRefresh)
+            result.onSuccess { playlist ->
+                _uiState.update {
+                    it.copy(
+                        m3uChannels = playlist.channels,
+                        m3uCategories = playlist.categories,
+                        m3uEpgUrl = playlist.epgUrl,
+                        isLoadingM3u = false,
+                        m3uErrorMessage = null,
+                        statusBannerMessage = if (showLoading) {
+                            "Loaded ${playlist.channels.size} live channels from M3U playlist."
+                        } else {
+                            it.statusBannerMessage
+                        }
+                    )
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingM3u = false,
+                        m3uErrorMessage = error.message ?: "Unable to load M3U playlist."
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearM3uPlaylist() {
+        m3uLoadJob?.cancel()
+        viewModelScope.launch {
+            appPreferences?.setM3uPlaylistUrl("")
+            m3uPlaylistRepository?.clearCache()
+            _uiState.update {
+                it.copy(
+                    m3uPlaylistUrl = "",
+                    m3uChannels = emptyList(),
+                    m3uCategories = emptyList(),
+                    m3uEpgUrl = null,
+                    isLoadingM3u = false,
+                    m3uErrorMessage = null,
+                    statusBannerMessage = "M3U playlist cleared."
+                )
+            }
+        }
     }
 
     private fun observeImportedSerials() {
@@ -1181,20 +1459,46 @@ class MainViewModel(
         if (!forceRefresh && sectionJobs[section]?.isActive == true) return
         sectionJobs[section]?.cancel()
         sectionJobs[section] = viewModelScope.launch {
-            _uiState.update { it.copy(isSyncingInBackground = true) }
+            _uiState.update {
+                it.copy(
+                    isSyncingInBackground = true,
+                    isLoadingMovies = if (section == CatalogSection.MOVIES) true else it.isLoadingMovies,
+                    isLoadingSeries = if (section == CatalogSection.SERIES) true else it.isLoadingSeries,
+                    sectionErrorMovies = if (section == CatalogSection.MOVIES) null else it.sectionErrorMovies,
+                    sectionErrorSeries = if (section == CatalogSection.SERIES) null else it.sectionErrorSeries
+                )
+            }
             try {
                 val existing = currentSnapshot()
-                val result = repository.loadSectionCatalog(
+                val result = repository.loadSectionCatalogDetailed(
                     credentials = creds,
                     section = section,
                     existingCatalog = existing
                 )
-                result.onSuccess { updated ->
-                    loadedSections.add(section)
+                result.onSuccess { outcome ->
+                    if (outcome.skippedDuplicate) {
+                        return@onSuccess
+                    }
+                    val updated = outcome.snapshot
+                    val existingHasSection = when (section) {
+                        CatalogSection.LIVE -> existing?.liveChannels?.isNotEmpty() == true
+                        CatalogSection.MOVIES -> existing?.movies?.isNotEmpty() == true
+                        CatalogSection.SERIES -> existing?.series?.isNotEmpty() == true
+                    }
+                    if (outcome.hasItems || existingHasSection) {
+                        loadedSections.add(section)
+                    }
                     val merged = com.example.data.local.BuiltInChannels.mergeIntoSnapshot(updated)
                     val derived = withContext(Dispatchers.Default) { buildDerivedCatalogData(merged) }
                     val firstCatchUp = merged.liveChannels.firstOrNull { it.tvArchive }
                         ?: merged.liveChannels.firstOrNull()
+                    val emptyMessage = if (!outcome.hasItems && !existingHasSection) {
+                        when (section) {
+                            CatalogSection.MOVIES -> "No Hindi or Marathi movies were returned by your provider. Tap Retry to check again."
+                            CatalogSection.SERIES -> "No Hindi or Marathi TV serials were returned by your provider. Tap Retry to check again."
+                            CatalogSection.LIVE -> null
+                        }
+                    } else null
                     _uiState.update {
                         it.copy(
                             catalogState = CatalogUiState.Ready(merged),
@@ -1203,7 +1507,11 @@ class MainViewModel(
                             tmkocSeries = derived.tmkocSeries,
                             sabLiveChannels = derived.sabLiveChannels,
                             selectedCatchUpChannel = it.selectedCatchUpChannel ?: firstCatchUp,
-                            isSyncingInBackground = false
+                            isSyncingInBackground = false,
+                            isLoadingMovies = if (section == CatalogSection.MOVIES) false else it.isLoadingMovies,
+                            isLoadingSeries = if (section == CatalogSection.SERIES) false else it.isLoadingSeries,
+                            sectionErrorMovies = if (section == CatalogSection.MOVIES) emptyMessage else it.sectionErrorMovies,
+                            sectionErrorSeries = if (section == CatalogSection.SERIES) emptyMessage else it.sectionErrorSeries
                         )
                     }
                     if (section == CatalogSection.LIVE &&
@@ -1212,12 +1520,27 @@ class MainViewModel(
                     ) {
                         loadEpgForChannel(firstCatchUp)
                     }
-                }.onFailure {
-                    _uiState.update { it.copy(isSyncingInBackground = false) }
+                }.onFailure { err ->
+                    val message = err.message?.takeIf { it.isNotBlank() }
+                        ?: "Unable to load content from your provider. Check your connection and retry."
+                    _uiState.update {
+                        it.copy(
+                            isSyncingInBackground = false,
+                            isLoadingMovies = if (section == CatalogSection.MOVIES) false else it.isLoadingMovies,
+                            isLoadingSeries = if (section == CatalogSection.SERIES) false else it.isLoadingSeries,
+                            sectionErrorMovies = if (section == CatalogSection.MOVIES) message else it.sectionErrorMovies,
+                            sectionErrorSeries = if (section == CatalogSection.SERIES) message else it.sectionErrorSeries
+                        )
+                    }
                 }
             } finally {
-                if (sectionJobs.values.none { it.isActive && it != coroutineContext[Job] }) {
-                    _uiState.update { it.copy(isSyncingInBackground = false) }
+                val stillRunningAny = sectionJobs.values.any { it.isActive && it != coroutineContext[Job] }
+                _uiState.update {
+                    it.copy(
+                        isSyncingInBackground = stillRunningAny,
+                        isLoadingMovies = if (section == CatalogSection.MOVIES) false else it.isLoadingMovies,
+                        isLoadingSeries = if (section == CatalogSection.SERIES) false else it.isLoadingSeries
+                    )
                 }
             }
         }
@@ -1702,7 +2025,15 @@ class MainViewModel(
     }
 
     fun openMovieDetails(movie: MovieItem) {
-        val creds = activeCredentials ?: return
+        val creds = activeCredentials ?: run {
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = "Connect your IPTV provider in Settings to open movie details.",
+                    showConnectOverlay = true
+                )
+            }
+            return
+        }
         _uiState.update {
             it.copy(
                 selectedMovie = movie,
@@ -1723,12 +2054,24 @@ class MainViewModel(
         }
     }
 
+    fun retryMovieDetails() {
+        _uiState.value.selectedMovie?.let(::openMovieDetails)
+    }
+
     fun closeMovieDetails() {
         _uiState.update { it.copy(selectedMovie = null, movieDetailsState = DetailUiState.Idle) }
     }
 
     fun openSeriesDetails(series: SeriesItem) {
-        val creds = activeCredentials ?: return
+        val creds = activeCredentials ?: run {
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = "Connect your IPTV provider in Settings to open TV serial episodes.",
+                    showConnectOverlay = true
+                )
+            }
+            return
+        }
         _uiState.update {
             it.copy(
                 selectedSeries = series,
@@ -1747,6 +2090,10 @@ class MainViewModel(
                     }
                 }
         }
+    }
+
+    fun retrySeriesDetails() {
+        _uiState.value.selectedSeries?.let(::openSeriesDetails)
     }
 
     fun closeSeriesDetails() {
@@ -1776,12 +2123,44 @@ class MainViewModel(
 
     fun playLiveChannel(channel: LiveChannel, channelQueue: List<LiveChannel>) {
         val index = channelQueue.indexOfFirst { it.streamId == channel.streamId }.coerceAtLeast(0)
-        val isBuiltInDirect = com.example.data.local.BuiltInChannels.isBuiltIn(channel.streamId) &&
-            !channel.directSource.isNullOrBlank()
+        if (StalkerPortalRepository.isStalkerChannel(channel.streamId)) {
+            val config = activeStalkerConfig
+            val repo = stalkerPortalRepository
+            if (config == null || repo == null) {
+                _uiState.update { it.copy(statusBannerMessage = "Connect Stalker Portal in Settings first.") }
+                return
+            }
+            viewModelScope.launch {
+                repo.resolveStreamUrl(config, channel)
+                    .onSuccess { streamUrl ->
+                        val resolvedChannel = channel.copy(directSource = streamUrl)
+                        val playable = repository.buildDirectLivePlayable(resolvedChannel, index)
+                        repository.recordProgress(playable, 0L, 0L)
+                        _uiState.update {
+                            it.copy(
+                                activePlayback = playable,
+                                activeChannelQueue = channelQueue,
+                                activeEpisodeQueue = emptyList(),
+                                statusBannerMessage = null
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        _uiState.update {
+                            it.copy(statusBannerMessage = err.message ?: "Unable to resolve Stalker stream link.")
+                        }
+                    }
+            }
+            return
+        }
+        val isDirectPlayable = (
+            com.example.data.local.BuiltInChannels.isBuiltIn(channel.streamId) ||
+                M3uPlaylistParser.isM3uChannel(channel.streamId)
+            ) && !channel.directSource.isNullOrBlank()
         val creds = activeCredentials
-        if (!isBuiltInDirect && creds == null) return
+        if (!isDirectPlayable && creds == null) return
         viewModelScope.launch {
-            val playable = if (isBuiltInDirect) {
+            val playable = if (isDirectPlayable) {
                 repository.buildDirectLivePlayable(channel, index)
             } else {
                 repository.buildLivePlayable(creds!!, channel, index, liveStreamFormat.value)
@@ -1795,6 +2174,15 @@ class MainViewModel(
                 )
             }
         }
+    }
+
+    fun selectLiveChannelFromPlayer(channel: LiveChannel) {
+        val queue = _uiState.value.activeChannelQueue.ifEmpty {
+            com.example.data.local.BuiltInChannels.mergeWith(
+                mergeLiveChannels(_uiState.value.m3uChannels, _uiState.value.stalkerChannels)
+            )
+        }
+        playLiveChannel(channel, queue)
     }
 
     fun switchLiveChannel(delta: Int) {
@@ -1903,14 +2291,29 @@ class MainViewModel(
     fun openLibraryItem(item: LibraryItem) {
         if (item.contentType == ContentType.LIVE && com.example.data.local.BuiltInChannels.isBuiltIn(item.id)) {
             val builtIn = com.example.data.local.BuiltInChannels.findById(item.id) ?: return
-            val queue = currentSnapshot()?.liveChannels ?: com.example.data.local.BuiltInChannels.liveChannels
+            val baseQueue = currentSnapshot()?.liveChannels ?: com.example.data.local.BuiltInChannels.liveChannels
+            val queue = mergeLiveChannels(baseQueue, _uiState.value.m3uChannels)
             playLiveChannel(builtIn, queue)
+            return
+        }
+        if (item.contentType == ContentType.LIVE && M3uPlaylistParser.isM3uChannel(item.id)) {
+            val m3uList = _uiState.value.m3uChannels
+            val match = m3uList.firstOrNull { it.streamId == item.id } ?: return
+            val baseQueue = currentSnapshot()?.liveChannels ?: com.example.data.local.BuiltInChannels.liveChannels
+            playLiveChannel(match, mergeLiveChannels(baseQueue, m3uList))
+            return
+        }
+        if (item.contentType == ContentType.LIVE && StalkerPortalRepository.isStalkerChannel(item.id)) {
+            val stalkerList = _uiState.value.stalkerChannels
+            val match = stalkerList.firstOrNull { it.streamId == item.id } ?: return
+            val baseQueue = currentSnapshot()?.liveChannels ?: com.example.data.local.BuiltInChannels.liveChannels
+            playLiveChannel(match, mergeLiveChannels(baseQueue, stalkerList))
             return
         }
         val snapshot = currentSnapshot() ?: return
         when (item.contentType) {
             ContentType.LIVE -> {
-                val list = snapshot.liveChannels
+                val list = mergeLiveChannels(snapshot.liveChannels, _uiState.value.m3uChannels)
                 val ch = list.firstOrNull { it.streamId == item.id }
                 if (ch != null) playLiveChannel(ch, list)
             }
@@ -2225,7 +2628,10 @@ class MainViewModel(
         private val appPreferences: AppPreferences? = null,
         private val zdkSerialsRepository: ZdkSerialsRepository? = null,
         private val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository? = null,
-        private val importedSerialsRepository: ImportedSerialsRepository? = null
+        private val importedSerialsRepository: ImportedSerialsRepository? = null,
+        private val m3uPlaylistRepository: M3uPlaylistRepository? = null,
+        private val stalkerPortalRepository: StalkerPortalRepository? = null,
+        private val credentialStore: CredentialStore? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2235,9 +2641,25 @@ class MainViewModel(
                 appPreferences,
                 zdkSerialsRepository,
                 authorizedMoviesFeedRepository,
-                importedSerialsRepository
+                importedSerialsRepository,
+                m3uPlaylistRepository,
+                stalkerPortalRepository,
+                credentialStore
             ) as T
         }
+    }
+
+    private fun mergeLiveChannels(
+        primary: List<LiveChannel>,
+        extra: List<LiveChannel>
+    ): List<LiveChannel> {
+        if (extra.isEmpty()) return primary
+        if (primary.isEmpty()) return extra
+        val seen = HashSet<String>(primary.size + extra.size)
+        val merged = ArrayList<LiveChannel>(primary.size + extra.size)
+        for (ch in primary) if (seen.add(ch.streamId)) merged.add(ch)
+        for (ch in extra) if (seen.add(ch.streamId)) merged.add(ch)
+        return merged
     }
 
     private companion object {

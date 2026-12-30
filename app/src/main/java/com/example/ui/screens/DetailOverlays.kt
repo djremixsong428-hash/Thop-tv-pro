@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tv
@@ -118,6 +119,7 @@ fun MovieDetailsOverlay(
     isFavorite: Boolean,
     onPlay: (MovieDetails?) -> Unit,
     onToggleFavorite: () -> Unit,
+    onRetry: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
@@ -248,11 +250,22 @@ fun MovieDetailsOverlay(
                         }
                     }
                     is DetailUiState.Error -> {
-                        Text(
-                            text = detailsState.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TvTextSecondary
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = detailsState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TvTextSecondary
+                            )
+                            if (onRetry != null) {
+                                TvActionButton(
+                                    label = stringResource(R.string.action_retry),
+                                    icon = Icons.Filled.Refresh,
+                                    isPrimary = false,
+                                    onClick = onRetry,
+                                    testTag = "movie_details_retry_button"
+                                )
+                            }
+                        }
                     }
                     DetailUiState.Idle -> Unit
                 }
@@ -290,6 +303,7 @@ fun SeriesDetailsOverlay(
     isFavorite: Boolean,
     onPlayEpisode: (seriesId: String, seriesName: String, episode: EpisodeItem, seasonEpisodes: List<EpisodeItem>) -> Unit,
     onToggleFavorite: () -> Unit,
+    onRetry: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
@@ -566,7 +580,9 @@ fun SeriesDetailsOverlay(
                         EmptyStatePanel(
                             icon = Icons.Filled.Tv,
                             title = "Could Not Load Episodes",
-                            subtitle = detailsState.message
+                            subtitle = detailsState.message,
+                            actionLabel = if (onRetry != null) stringResource(R.string.action_retry) else null,
+                            onAction = onRetry
                         )
                     }
                 }
@@ -641,7 +657,7 @@ fun SeriesDetailsOverlay(
 
                         itemsIndexed(
                             items = displayedEpisodes,
-                            key = { _, ep -> ep.id },
+                            key = { idx, ep -> "${ep.id}_$idx" },
                             contentType = { _, _ -> "episode_card" }
                         ) { epIndex, ep ->
                             val isLatest = ep.id == latestEpisodeId

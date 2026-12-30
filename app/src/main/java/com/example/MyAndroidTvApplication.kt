@@ -126,10 +126,10 @@ class AppContainer(application: Application) {
         OkHttpClient.Builder()
             .cookieJar(InMemoryCookieJar())
             .connectionPool(ConnectionPool(if (lowRam) 2 else 4, 2, TimeUnit.MINUTES))
-            .protocols(listOf(Protocol.HTTP_1_1))
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
@@ -144,7 +144,7 @@ class AppContainer(application: Application) {
     }
 
     private val apiService: XtreamApiService by lazy { retrofit.create(XtreamApiService::class.java) }
-    private val credentialStore: CredentialStore by lazy { CredentialStore(appContext) }
+    val credentialStore: CredentialStore by lazy { CredentialStore(appContext) }
     val preferences: AppPreferences by lazy { AppPreferences(appContext) }
     val appUpdateManager: AppUpdateManager by lazy { AppUpdateManager(appContext, okHttpClient) }
 
@@ -160,6 +160,20 @@ class AppContainer(application: Application) {
     val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository by lazy {
         moviesFeedRepoInitialized = true
         AuthorizedMoviesFeedRepository(appContext, okHttpClient)
+    }
+
+    @Volatile
+    private var m3uRepoInitialized = false
+    val m3uPlaylistRepository: com.example.data.remote.M3uPlaylistRepository by lazy {
+        m3uRepoInitialized = true
+        com.example.data.remote.M3uPlaylistRepository(appContext, okHttpClient)
+    }
+
+    @Volatile
+    private var stalkerRepoInitialized = false
+    val stalkerPortalRepository: com.example.data.remote.StalkerPortalRepository by lazy {
+        stalkerRepoInitialized = true
+        com.example.data.remote.StalkerPortalRepository(appContext, okHttpClient)
     }
 
     private val catalogCache: LocalCatalogCache by lazy { LocalCatalogCache(appContext) }
@@ -197,6 +211,12 @@ class AppContainer(application: Application) {
         }
         if (moviesFeedRepoInitialized) {
             runCatching { authorizedMoviesFeedRepository.trimMemoryCache() }
+        }
+        if (m3uRepoInitialized) {
+            runCatching { m3uPlaylistRepository.trimMemoryCache() }
+        }
+        if (stalkerRepoInitialized) {
+            runCatching { stalkerPortalRepository.trimMemoryCache() }
         }
         if (!networkInitialized) return
         // evictAll() closes SSL sockets synchronously; must run off the main thread to avoid NetworkOnMainThreadException.

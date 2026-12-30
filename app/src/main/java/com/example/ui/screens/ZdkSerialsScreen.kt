@@ -596,10 +596,11 @@ private fun ZdkSerialsCatalogContent(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(
-                            items = filtered,
-                            key = { it.id },
+                            count = filtered.size,
+                            key = { idx -> "${filtered[idx].id}_$idx" },
                             contentType = { "zdk_serial_card" }
-                        ) { serial ->
+                        ) { idx ->
+                            val serial = filtered[idx]
                             val subtitle = listOf(serial.category, serial.channel, serial.language)
                                 .filter { it.isNotBlank() }
                                 .distinct()
@@ -616,7 +617,7 @@ private fun ZdkSerialsCatalogContent(
                                 imageUrl = serial.posterUrl,
                                 badgeText = badge,
                                 aspectRatio = 16f / 9f,
-                                cardWidth = 212.dp,
+                                cardWidth = null,
                                 fallbackIcon = Icons.Filled.Tv,
                                 showSubtitleBelow = subtitle != null,
                                 testTag = "zdk_serial_card_${serial.id}",
@@ -984,10 +985,11 @@ private fun ZdkSerialDetailContent(
             }
         } else {
             items(
-                items = filteredEpisodes,
-                key = { it.id },
+                count = filteredEpisodes.size,
+                key = { idx -> "${filteredEpisodes[idx].id}_$idx" },
                 contentType = { "zdk_episode_row" }
-            ) { ep ->
+            ) { idx ->
+                val ep = filteredEpisodes[idx]
                 val canPlay = !ep.streamUrl.isNullOrBlank()
                 TvFocusableCard(
                     onClick = { onPlayEpisode(ep) },

@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
@@ -77,16 +78,19 @@ import com.example.data.local.BuiltInChannels
 import com.example.data.model.AuthorizedMovieItem
 import com.example.data.model.ContentType
 import com.example.data.model.HeroBannerItem
+import com.example.data.model.LibraryItem
 import com.example.data.model.LiveChannel
 import com.example.data.model.TopNavTab
 import com.example.data.model.ZdkSerial
+import com.example.data.repository.XtreamRepository
 import com.example.data.update.UpdateCheckState
 import com.example.ui.components.MediaPosterCard
 import com.example.ui.components.ReleaseSummaryCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TvActionButton
 import com.example.ui.components.TvFocusableCard
-import com.example.ui.components.TvHeroBanner
+import com.example.ui.components.TvSpotlightBackdrop
+import com.example.ui.components.TvSpotlightHero
 import com.example.ui.components.verifiedReleaseInfo
 import com.example.ui.theme.TvAccentBlue
 import com.example.ui.theme.TvAccentBlueBright
@@ -151,6 +155,10 @@ fun GuestHomeScreen(
     onOpenGitHubSettings: () -> Unit = {},
     onCopyDownloadLink: (String) -> Unit = {},
     onOpenDownloadLink: (String) -> Unit = {},
+    recentHistory: List<LibraryItem> = emptyList(),
+    favoriteKeys: Set<String> = emptySet(),
+    extraLiveChannels: List<LiveChannel> = emptyList(),
+    onToggleFavorite: ((LiveChannel) -> Unit)? = null,
     firstContentFocusRequester: FocusRequester? = null,
     topNavFocusRequester: FocusRequester? = null
 ) {
@@ -159,8 +167,7 @@ fun GuestHomeScreen(
     val sectionTiles = listOf(
         QuickSectionTile(TopNavTab.DIGITAL_TV, stringResource(R.string.nav_live_short), "Live channels & zapping", Icons.Filled.LiveTv, TvAccentBlueBright),
         QuickSectionTile(TopNavTab.MOVIES, stringResource(R.string.nav_movies), "HD cinema & feeds", Icons.Filled.Movie, TvAccentCyan),
-        QuickSectionTile(TopNavTab.ZDK_SERIALS, stringResource(R.string.nav_tv_serials), "Import JSON & episodes", Icons.Filled.Tv, TvAccentBlue),
-        QuickSectionTile(TopNavTab.SHOWS, stringResource(R.string.nav_serials_short), "Channels & streams", Icons.Filled.Tv, Color(0xFF818CF8)),
+        QuickSectionTile(TopNavTab.SHOWS, stringResource(R.string.nav_tv_serials), "Xtream channels & shows", Icons.Filled.Tv, Color(0xFF818CF8)),
         QuickSectionTile(TopNavTab.FAVORITES, stringResource(R.string.nav_favorites), "Saved channels & VOD", Icons.Filled.Favorite, TvBadgeRed),
         QuickSectionTile(TopNavTab.CATCH_UP, stringResource(R.string.nav_catch_up_short), "EPG & replay schedule", Icons.Filled.History, TvAccentCyan),
         QuickSectionTile(TopNavTab.MUSIC, stringResource(R.string.nav_music), "Live concerts & hits", Icons.Filled.MusicNote, Color(0xFFFB7185)),
@@ -274,12 +281,37 @@ fun GuestHomeScreen(
         )
     }
 
+    val builtInChannels = remember(extraLiveChannels) {
+        BuiltInChannels.mergeWith(extraLiveChannels)
+    }
+    val guestRecentChannels = remember(recentHistory, builtInChannels) {
+        val byId = builtInChannels.associateBy { it.streamId }
+        val fromHistory = recentHistory
+            .filter { it.contentType == ContentType.LIVE }
+            .mapNotNull { byId[it.id] }
+            .distinctBy { it.streamId }
+        if (fromHistory.isNotEmpty()) fromHistory else builtInChannels.take(1)
+    }
+    val guestCategorySections = remember(builtInChannels) {
+        buildLiveCategorySections(builtInChannels, emptyList())
+    }
+    val spotlightChannel = guestRecentChannels.firstOrNull() ?: builtInHeroChannel
+    val spotlightFavKey = spotlightChannel?.let { XtreamRepository.compositeKey(ContentType.LIVE, it.streamId) }.orEmpty()
+    val isSpotlightFav = spotlightFavKey.isNotEmpty() && spotlightFavKey in favoriteKeys
+    val watchLiveLabel = stringResource(R.string.action_watch_live)
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(TvObsidian)
     ) {
-        val heroHeight = (maxHeight * 0.48f).coerceIn(200.dp, 344.dp)
+        // Full-screen mountain & lake atmospheric backdrop spanning hero and channel rows
+        TvSpotlightBackdrop()
+
+        val startPadding = 42.dp
+        val cardSpacing = 12.dp
+        val heroHeight = (maxHeight * 0.49f).coerceIn(220.dp, 354.dp)
+        val liveCardWidth = ((maxWidth - startPadding - cardSpacing * 4) / 4.35f).coerceIn(190.dp, 260.dp)
         val cardWidth = ((maxWidth - 48.dp - 50.dp) / 5.65f).coerceIn(136.dp, 212.dp)
         val firstRowFocusRequester = remember { FocusRequester() }
 
@@ -288,45 +320,104 @@ fun GuestHomeScreen(
                 .fillMaxSize()
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Hero Banner (~48% height) matching reference 16:9 composition
+            // Minimalist left-aligned spotlight hero matching the exact reference screenshot
             item(key = "guest_hero_banner") {
-                TvHeroBanner(
-                    items = guestHeroItems,
-                    onPlay = { hero ->
-                        when {
-                            hero.id.startsWith("auth_movie_") -> {
-                                val target = authorizedMovies.firstOrNull { "auth_movie_${it.id}" == hero.id }
-                                if (target != null) onOpenAuthorizedMovie(target) else onSelectTab(TopNavTab.MOVIES)
-                            }
-                            hero.id.startsWith("imp_serial_") -> {
-                                val target = importedSerials.firstOrNull { "imp_serial_${it.id}" == hero.id }
-                                if (target != null) onOpenImportedSerial(target) else onSelectTab(TopNavTab.ZDK_SERIALS)
-                            }
-                            hero.isLive && builtInHeroChannel != null -> {
-                                onPlayLive(builtInHeroChannel, BuiltInChannels.liveChannels)
-                            }
-                            else -> onSelectTab(TopNavTab.ZDK_SERIALS)
+                TvSpotlightHero(
+                    title = spotlightChannel?.name ?: guestHeroTitle,
+                    logoUrl = spotlightChannel?.iconUrl,
+                    buttonLabel = watchLiveLabel,
+                    isFavorite = isSpotlightFav,
+                    onWatchClick = {
+                        if (spotlightChannel != null) {
+                            onPlayLive(spotlightChannel, builtInChannels)
+                        } else {
+                            onSelectTab(TopNavTab.DIGITAL_TV)
                         }
                     },
-                    onMoreInfo = { hero ->
-                        when {
-                            hero.id.startsWith("auth_movie_") -> onSelectTab(TopNavTab.MOVIES)
-                            hero.id.startsWith("imp_serial_") -> onSelectTab(TopNavTab.ZDK_SERIALS)
-                            else -> onOpenConnect()
+                    onFavoriteClick = {
+                        if (spotlightChannel != null && onToggleFavorite != null) {
+                            onToggleFavorite(spotlightChannel)
+                        } else {
+                            onOpenConnect()
                         }
                     },
                     height = heroHeight,
-                    primaryButtonLabel = stringResource(R.string.action_watch_now),
-                    secondaryButtonLabel = stringResource(R.string.action_more_info),
+                    startPadding = startPadding,
                     firstContentFocusRequester = firstContentFocusRequester,
                     topNavFocusRequester = topNavFocusRequester,
                     downFocusRequester = firstRowFocusRequester
                 )
             }
 
-            // Row 1: Movies (6 tight 16:9 cards across — real authorized movies or sleek hub tiles)
+            // Row 1: Recently Watched Channels (matches exact screenshot placement & rounded cards)
+            if (guestRecentChannels.isNotEmpty()) {
+                item(key = "guest_recent_channels_row", contentType = "live_category_row") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.section_recently_watched_channels),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.2).sp
+                            ),
+                            color = TvTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = startPadding)
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(start = startPadding, end = startPadding),
+                            horizontalArrangement = Arrangement.spacedBy(cardSpacing)
+                        ) {
+                            itemsIndexed(
+                                items = guestRecentChannels,
+                                key = { _, ch -> "guest_rwc_${ch.streamId}" },
+                                contentType = { _, _ -> "live_channel_card" }
+                            ) { idx, channel ->
+                                val isFav = XtreamRepository.compositeKey(ContentType.LIVE, channel.streamId) in favoriteKeys
+                                Box(
+                                    modifier = if (idx == 0) Modifier.focusRequester(firstRowFocusRequester) else Modifier
+                                ) {
+                                    LiveCategoryChannelCard(
+                                        channel = channel,
+                                        cardWidth = liveCardWidth,
+                                        isFavorite = isFav,
+                                        onClick = { onPlayLive(channel, builtInChannels) },
+                                        onFavoriteClick = { onToggleFavorite?.invoke(channel) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Category row peek right at the bottom edge of 720p (matches reference screenshot)
+            if (guestCategorySections.isNotEmpty()) {
+                items(
+                    items = guestCategorySections,
+                    key = { "guest_home_${it.key}" },
+                    contentType = { "live_category_row" }
+                ) { section ->
+                    LiveCategoryRow(
+                        section = section,
+                        cardWidth = liveCardWidth,
+                        startPadding = startPadding,
+                        cardSpacing = cardSpacing,
+                        allFilteredChannels = builtInChannels,
+                        favoriteKeys = favoriteKeys,
+                        onPlayChannel = onPlayLive,
+                        onToggleFavorite = { ch -> onToggleFavorite?.invoke(ch) }
+                    )
+                }
+            }
+
+            // Below the fold: Movies row (preserved)
             item(key = "guest_movies_row") {
                 SectionHeader(
                     title = stringResource(R.string.nav_movies),
@@ -390,7 +481,7 @@ fun GuestHomeScreen(
                     title = stringResource(R.string.section_tv_serials),
                     icon = Icons.Filled.Tv,
                     trailingText = seeAllLabel,
-                    onSeeAllClick = { onSelectTab(TopNavTab.ZDK_SERIALS) },
+                    onSeeAllClick = { onSelectTab(TopNavTab.SHOWS) },
                     seeAllTestTag = "guest_serials_see_all",
                     modifier = Modifier.padding(horizontal = 24.dp)
                 )
@@ -484,7 +575,7 @@ fun GuestHomeScreen(
                             label = stringResource(R.string.nav_tv_serials),
                             icon = Icons.Filled.Tv,
                             isPrimary = false,
-                            onClick = { onSelectTab(TopNavTab.ZDK_SERIALS) },
+                            onClick = { onSelectTab(TopNavTab.SHOWS) },
                             testTag = "guest_open_tv_serials_button"
                         )
                         TvActionButton(
@@ -691,7 +782,7 @@ fun GuestHomeScreen(
             }
 
             // Below the fold: Live TV • Ready Without Login
-            if (BuiltInChannels.liveChannels.isNotEmpty()) {
+            if (builtInChannels.isNotEmpty()) {
                 item(key = "guest_builtin_live") {
                     Spacer(modifier = Modifier.height(10.dp))
                     SectionHeader(
@@ -707,7 +798,7 @@ fun GuestHomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(
-                            items = BuiltInChannels.liveChannels,
+                            items = builtInChannels.take(24),
                             key = { it.streamId },
                             contentType = { "guest_live_card" }
                         ) { channel ->
@@ -723,7 +814,7 @@ fun GuestHomeScreen(
                                 showSubtitleBelow = false,
                                 cornerRadius = 10.dp,
                                 testTag = "guest_live_channel_${channel.streamId}",
-                                onClick = { onPlayLive(channel, BuiltInChannels.liveChannels) }
+                                onClick = { onPlayLive(channel, builtInChannels) }
                             )
                         }
                     }

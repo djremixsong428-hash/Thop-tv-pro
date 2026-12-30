@@ -77,7 +77,9 @@ data class LiveChannel(
     val epgChannelId: String?,
     val tvArchive: Boolean,
     val tvArchiveDurationDays: Int,
-    val directSource: String? = null
+    val directSource: String? = null,
+    val httpUserAgent: String? = null,
+    val httpReferer: String? = null
 )
 
 @Immutable
@@ -205,7 +207,9 @@ data class PlayableMedia(
     val seasonNumber: Int = 0,
     val episodeNumber: Int = 0,
     val containerExtension: String = "m3u8",
-    val directSource: String? = null
+    val directSource: String? = null,
+    val httpUserAgent: String? = null,
+    val httpReferer: String? = null
 )
 
 @Immutable

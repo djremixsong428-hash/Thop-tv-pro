@@ -29,6 +29,17 @@
             <data android:scheme="https" />
         </intent>
         <package android:name="com.amazon.cloud9" />
+        <package android:name="ar.tvplayer.tv" />
+        <package android:name="studio.scillarium.ottnavigator" />
+        <package android:name="se.hedekonsult.sparkle" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="video/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/x-mpegURL" />
+        </intent>
     </queries>
 
     <application

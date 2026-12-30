@@ -31,11 +31,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -75,10 +82,12 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -99,10 +108,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.BuiltInChannels
 import com.example.data.local.DevicePerformanceProfile
 import com.example.data.model.ContentType
+import com.example.data.model.LiveChannel
 import com.example.data.model.PlayableMedia
 import com.example.data.remote.XtreamUrlBuilder
 import com.example.ui.components.TvActionButton
@@ -115,7 +127,10 @@ import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
 import java.util.Locale
 
-private val PlayerUserAgents = listOf(
+private val DefaultPlayerUserAgents = listOf(
+    "TiviMate/4.7.0 (Linux; Android 13; TV)",
+    "OTT Navigator/1.6.9 (Linux; Android 13; TV)",
+    "SparkleTV/1.9.4 (Linux; Android 13; TV)",
     "IPTVSmartersPlayer",
     "VLC/3.0.20 LibVLC/3.0.20",
     "Dalvik/2.1.0 (Linux; U; Android 13; Android TV Build/TQ3A)"
@@ -140,10 +155,16 @@ fun VideoPlayerOverlay(
     onSwitchChannel: (Int) -> Unit,
     onPlayNextEpisode: () -> Unit,
     onSaveProgress: (PlayableMedia, Long, Long) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    channelList: List<LiveChannel> = emptyList(),
+    onSelectChannel: ((LiveChannel) -> Unit)? = null,
+    preferredPlayer: ExternalPlayerApp = ExternalPlayerApp.INTERNAL
 ) {
     val context = LocalContext.current
     var controlsVisible by remember { mutableStateOf(true) }
+    var channelDrawerOpen by remember { mutableStateOf(false) }
+    var showExternalPlayerDialog by remember { mutableStateOf(false) }
+    var externalLaunchNotice by remember { mutableStateOf<String?>(null) }
     var isBuffering by remember { mutableStateOf(true) }
     var isPlaying by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -153,6 +174,12 @@ fun VideoPlayerOverlay(
     val rootFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
+    val canShowChannelList = playable.isLive && channelList.size > 1 && onSelectChannel != null
+
+    val userAgents = remember(playable.httpUserAgent) {
+        val custom = playable.httpUserAgent?.trim()?.takeIf { it.isNotEmpty() }
+        if (custom != null) listOf(custom) + DefaultPlayerUserAgents else DefaultPlayerUserAgents
+    }
 
     // Ordered stream URL candidates (primary -> direct_source -> extension & legacy Xtream fallbacks)
     val candidateUrls = remember(playable.streamUrl, playable.isLive, playable.directSource) {
@@ -168,11 +195,26 @@ fun VideoPlayerOverlay(
     var activeUaIndex by remember(playable.streamUrl, playable.id) { mutableIntStateOf(0) }
     var retryCycle by remember(playable.streamUrl, playable.id) { mutableIntStateOf(0) }
 
-    val activeUserAgent = PlayerUserAgents[activeUaIndex.coerceIn(0, PlayerUserAgents.lastIndex)]
-    val dataSourceFactory = remember(okHttpClient, activeUserAgent) {
+    val activeUserAgent = userAgents[activeUaIndex.coerceIn(0, userAgents.lastIndex)]
+    val requestHeaders = remember(playable.httpReferer) {
+        buildMap {
+            put("Accept", "*/*")
+            playable.httpReferer?.trim()?.takeIf { it.isNotEmpty() }?.let { ref ->
+                put("Referer", ref)
+                val origin = runCatching {
+                    val uri = java.net.URI(ref)
+                    if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) {
+                        "${uri.scheme}://${uri.host}"
+                    } else null
+                }.getOrNull()
+                if (!origin.isNullOrBlank()) put("Origin", origin)
+            }
+        }
+    }
+    val dataSourceFactory = remember(okHttpClient, activeUserAgent, requestHeaders) {
         OkHttpDataSource.Factory(okHttpClient)
             .setUserAgent(activeUserAgent)
-            .setDefaultRequestProperties(mapOf("Accept" to "*/*"))
+            .setDefaultRequestProperties(requestHeaders)
     }
     val extractorsFactory = remember {
         DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
@@ -256,6 +298,26 @@ fun VideoPlayerOverlay(
         }
     }
 
+    // If the user selected an external player (TiviMate / OTT Navigator / Sparkle TV / Chooser)
+    // in Settings, try launching it once for Live TV streams; fall back gracefully to ExoPlayer if missing.
+    var externalHandoffDone by remember(playable.id, preferredPlayer) { mutableStateOf(false) }
+    LaunchedEffect(playable.id, preferredPlayer) {
+        if (!externalHandoffDone && playable.isLive && preferredPlayer != ExternalPlayerApp.INTERNAL) {
+            externalHandoffDone = true
+            when (val res = ExternalPlayerLauncher.launchStream(context, playable, preferredPlayer)) {
+                is ExternalLaunchResult.Launched -> {
+                    onClose()
+                }
+                is ExternalLaunchResult.NotInstalled -> {
+                    externalLaunchNotice = "${res.playerName} is not installed — playing in built-in ExoPlayer."
+                }
+                is ExternalLaunchResult.Failed -> {
+                    externalLaunchNotice = res.message
+                }
+            }
+        }
+    }
+
     // Load or retry active candidate URL with explicit MediaSource + rotated User-Agent
     LaunchedEffect(playable.id, activeUrlIndex, activeUaIndex, retryCycle) {
         val url = candidateUrls.getOrNull(activeUrlIndex) ?: playable.streamUrl
@@ -306,9 +368,18 @@ fun VideoPlayerOverlay(
             override fun onPlayerError(error: PlaybackException) {
                 val httpCode = findHttpStatusCode(error)
                 val isAuthBlock = httpCode == 401 || httpCode == 403 || httpCode == 406
+                val isNetworkReset = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
 
-                // On HTTP 403/401/406, first rotate User-Agent (many Starshare/Xtream servers whitelist specific players)
-                if (isAuthBlock && activeUaIndex < PlayerUserAgents.lastIndex) {
+                // On HTTP 403/401/406 rotate through all IPTV User-Agents (TiviMate, OTT Navigator, Sparkle TV, VLC).
+                // On connection reset/timeout retry up to 2 alternate User-Agents quickly before failing.
+                if (isAuthBlock && activeUaIndex < userAgents.lastIndex) {
+                    activeUaIndex += 1
+                    isBuffering = true
+                    errorMessage = null
+                    return
+                }
+                if (isNetworkReset && activeUaIndex < minOf(2, userAgents.lastIndex)) {
                     activeUaIndex += 1
                     isBuffering = true
                     errorMessage = null
@@ -316,7 +387,8 @@ fun VideoPlayerOverlay(
                 }
 
                 // Automatically try fallback stream URLs (.m3u8/.ts/legacy or .mp4/.mkv/.m3u8/.ts/movie)
-                val retriable = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                val retriable = isNetworkReset ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
@@ -358,7 +430,8 @@ fun VideoPlayerOverlay(
     }
 
     // Keep Fire TV Stick / Android TV remote focus on the active interactive layer
-    LaunchedEffect(controlsVisible, errorMessage) {
+    LaunchedEffect(controlsVisible, errorMessage, channelDrawerOpen) {
+        if (channelDrawerOpen) return@LaunchedEffect
         delay(60L)
         when {
             errorMessage != null -> runCatching { retryFocusRequester.requestFocus() }
@@ -368,18 +441,19 @@ fun VideoPlayerOverlay(
     }
 
     // Auto-hide controls after inactivity while actively playing
-    LaunchedEffect(controlsVisible, isPlaying, interactionTick, errorMessage) {
-        if (controlsVisible && isPlaying && errorMessage == null) {
+    LaunchedEffect(controlsVisible, isPlaying, interactionTick, errorMessage, channelDrawerOpen) {
+        if (controlsVisible && isPlaying && errorMessage == null && !channelDrawerOpen) {
             delay(4200L)
             controlsVisible = false
         }
     }
 
     BackHandler {
-        if (controlsVisible && errorMessage == null) {
-            controlsVisible = false
-        } else {
-            onClose()
+        when {
+            showExternalPlayerDialog -> showExternalPlayerDialog = false
+            channelDrawerOpen -> channelDrawerOpen = false
+            controlsVisible && errorMessage == null -> controlsVisible = false
+            else -> onClose()
         }
     }
 
@@ -443,11 +517,20 @@ fun VideoPlayerOverlay(
                                 return@onPreviewKeyEvent true
                             }
                         }
+                        KeyEvent.KEYCODE_MENU,
+                        KeyEvent.KEYCODE_INFO,
+                        KeyEvent.KEYCODE_GUIDE -> {
+                            if (canShowChannelList) {
+                                channelDrawerOpen = !channelDrawerOpen
+                                controlsVisible = !channelDrawerOpen
+                                return@onPreviewKeyEvent true
+                            }
+                        }
                     }
                 }
 
-                // When controls or error overlay are visible, let D-pad navigate & click buttons naturally
-                if (controlsVisible || errorMessage != null) return@onPreviewKeyEvent false
+                // When controls, channel list, or error overlay are visible, let D-pad navigate naturally
+                if (channelDrawerOpen || controlsVisible || errorMessage != null) return@onPreviewKeyEvent false
 
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_CENTER,
@@ -571,6 +654,7 @@ fun VideoPlayerOverlay(
                             isPrimary = true,
                             onClick = {
                                 errorMessage = null
+                                externalLaunchNotice = null
                                 isBuffering = true
                                 activeUrlIndex = 0
                                 activeUaIndex = 0
@@ -580,10 +664,28 @@ fun VideoPlayerOverlay(
                             testTag = "player_retry_button"
                         )
                         TvActionButton(
+                            label = stringResource(R.string.player_open_external_button),
+                            icon = Icons.AutoMirrored.Filled.OpenInNew,
+                            onClick = {
+                                externalLaunchNotice = null
+                                showExternalPlayerDialog = true
+                            },
+                            testTag = "player_error_open_external_button"
+                        )
+                        TvActionButton(
                             label = stringResource(R.string.action_close),
                             icon = Icons.AutoMirrored.Filled.ArrowBack,
                             onClick = onClose,
                             testTag = "player_error_close_button"
+                        )
+                    }
+                    if (!externalLaunchNotice.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = externalLaunchNotice.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TvFocusRing,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -637,6 +739,30 @@ fun VideoPlayerOverlay(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    TvActionButton(
+                        label = stringResource(R.string.player_open_external_short),
+                        icon = Icons.AutoMirrored.Filled.OpenInNew,
+                        onClick = {
+                            interactionTick++
+                            externalLaunchNotice = null
+                            showExternalPlayerDialog = true
+                        },
+                        testTag = "player_open_external_button"
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    if (canShowChannelList) {
+                        TvActionButton(
+                            label = stringResource(R.string.player_channels_button),
+                            icon = Icons.AutoMirrored.Filled.List,
+                            onClick = {
+                                interactionTick++
+                                channelDrawerOpen = true
+                                controlsVisible = false
+                            },
+                            testTag = "player_channel_list_button"
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
                     }
                     if (playable.isLive) {
                         Box(
@@ -770,6 +896,415 @@ fun VideoPlayerOverlay(
                                 onClick = onPlayNextEpisode,
                                 testTag = "player_next_episode"
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Slide-in Live Channel List drawer (D-pad scrollable & selectable without exiting playback)
+        AnimatedVisibility(
+            visible = channelDrawerOpen && canShowChannelList && errorMessage == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            PlayerChannelListOverlay(
+                channels = channelList,
+                activeChannelId = playable.id,
+                onSelect = { ch ->
+                    channelDrawerOpen = false
+                    controlsVisible = true
+                    interactionTick++
+                    onSelectChannel?.invoke(ch)
+                },
+                onClose = {
+                    channelDrawerOpen = false
+                    controlsVisible = true
+                    interactionTick++
+                }
+            )
+        }
+
+        // External IPTV Player chooser dialog (TiviMate, OTT Navigator, Sparkle TV, Other, Copy URL for AuthoIPTV PC)
+        if (showExternalPlayerDialog) {
+            ExternalPlayerPickerDialog(
+                playable = playable,
+                onDismiss = { showExternalPlayerDialog = false },
+                onResult = { msg ->
+                    externalLaunchNotice = msg
+                    showExternalPlayerDialog = false
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExternalPlayerPickerDialog(
+    playable: PlayableMedia,
+    onDismiss: () -> Unit,
+    onResult: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val targets = remember {
+        listOf(
+            ExternalPlayerApp.TIVIMATE,
+            ExternalPlayerApp.OTT_NAVIGATOR,
+            ExternalPlayerApp.SPARKLE_TV,
+            ExternalPlayerApp.CHOOSER
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = Color(0xF5111622),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+            modifier = Modifier
+                .width(440.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .testTag("external_player_dialog")
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.external_player_dialog_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Text(
+                    text = stringResource(R.string.external_player_dialog_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TvTextSecondary
+                )
+
+                targets.forEach { target ->
+                    val installed = remember(target) {
+                        target.packageName == null || ExternalPlayerLauncher.isInstalled(context, target)
+                    }
+                    var isFocused by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isFocused = it.isFocused }
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isFocused) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f))
+                            .border(
+                                width = if (isFocused) 1.5.dp else 0.75.dp,
+                                color = if (isFocused) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable {
+                                when (val res = ExternalPlayerLauncher.launchStream(context, playable, target)) {
+                                    is ExternalLaunchResult.Launched -> onResult("Opening in ${res.playerName}…")
+                                    is ExternalLaunchResult.NotInstalled -> onResult("${res.playerName} is not installed on this device.")
+                                    is ExternalLaunchResult.Failed -> onResult(res.message)
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("external_player_option_${target.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = target.displayName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = target.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TvTextSecondary
+                            )
+                        }
+                        if (target.packageName != null) {
+                            Text(
+                                text = if (installed) "Installed" else "Not installed",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (installed) Color(0xFF4ADE80) else TvTextSecondary
+                            )
+                        }
+                    }
+                }
+
+                // Desktop AuthoIPTV note + copy URL button
+                var copyFocused by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { copyFocused = it.isFocused }
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (copyFocused) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
+                        .border(
+                            width = if (copyFocused) 1.5.dp else 0.75.dp,
+                            color = if (copyFocused) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.10f),
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable {
+                            val copied = ExternalPlayerLauncher.copyUrlToClipboard(
+                                context,
+                                playable.title,
+                                playable.streamUrl
+                            )
+                            onResult(
+                                if (copied) "Stream URL copied — paste into AuthoIPTV on PC/Mac."
+                                else "Unable to copy stream URL."
+                            )
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("external_player_copy_authoiptv"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        tint = TvFocusRing,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Copy Stream URL (AuthoIPTV PC/Mac)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "AuthoIPTV is a desktop app (no Android build)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TvTextSecondary
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TvActionButton(
+                        label = stringResource(R.string.action_close),
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        onClick = onDismiss,
+                        testTag = "external_player_dialog_close"
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerChannelListOverlay(
+    channels: List<LiveChannel>,
+    activeChannelId: String,
+    onSelect: (LiveChannel) -> Unit,
+    onClose: () -> Unit
+) {
+    val activeIndex = remember(channels, activeChannelId) {
+        channels.indexOfFirst { it.streamId == activeChannelId }.coerceAtLeast(0)
+    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = activeIndex.coerceAtLeast(0))
+    val activeItemFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        delay(80L)
+        runCatching { listState.scrollToItem((activeIndex - 2).coerceAtLeast(0)) }
+        runCatching { activeItemFocusRequester.requestFocus() }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClose
+            )
+    ) {
+        Surface(
+            color = Color(0xEA0C1018),
+            shape = RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .width(340.dp)
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .testTag("player_channel_list_drawer")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = stringResource(R.string.player_channels_title),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "${channels.size} channels",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TvTextSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.testTag("player_channel_list_close")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(
+                        items = channels,
+                        key = { _, ch -> ch.streamId }
+                    ) { idx, channel ->
+                        val isActive = channel.streamId == activeChannelId
+                        var isFocused by remember { mutableStateOf(false) }
+                        val context = LocalContext.current
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (idx == activeIndex) {
+                                        Modifier.focusRequester(activeItemFocusRequester)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .onFocusChanged { isFocused = it.isFocused }
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    when {
+                                        isFocused -> Color.White.copy(alpha = 0.22f)
+                                        isActive -> TvCrimson.copy(alpha = 0.28f)
+                                        else -> Color.White.copy(alpha = 0.05f)
+                                    }
+                                )
+                                .border(
+                                    width = if (isFocused || isActive) 1.5.dp else 0.75.dp,
+                                    color = when {
+                                        isFocused -> Color.White.copy(alpha = 0.92f)
+                                        isActive -> TvCrimson
+                                        else -> Color.Transparent
+                                    },
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { onSelect(channel) }
+                                .padding(horizontal = 10.dp, vertical = 9.dp)
+                                .testTag("player_channel_item_${channel.streamId}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = channel.num.takeIf { it > 0 }?.toString() ?: (idx + 1).toString(),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp
+                                ),
+                                color = if (isActive) Color.White else TvTextSecondary,
+                                modifier = Modifier.width(28.dp),
+                                textAlign = TextAlign.End
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.White.copy(alpha = 0.08f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!channel.iconUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(channel.iconUrl)
+                                            .size(96, 96)
+                                            .crossfade(false)
+                                            .build(),
+                                        contentDescription = channel.name,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize().padding(3.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.LiveTv,
+                                        contentDescription = null,
+                                        tint = TvTextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = channel.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isActive || isFocused) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = channel.categoryName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TvTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(TvCrimson)
+                                )
+                            }
                         }
                     }
                 }

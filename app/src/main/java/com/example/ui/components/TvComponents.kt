@@ -179,7 +179,7 @@ fun MediaPosterCard(
     isLive: Boolean = false,
     progressFraction: Float? = null,
     aspectRatio: Float = 16f / 9f,
-    cardWidth: Dp = 200.dp,
+    cardWidth: Dp? = 200.dp,
     fallbackIcon: ImageVector = Icons.Filled.Movie,
     isFavorite: Boolean = false,
     onFavoriteClick: (() -> Unit)? = null,
@@ -190,7 +190,7 @@ fun MediaPosterCard(
     testTag: String = "media_poster_card",
     onClick: () -> Unit
 ) {
-    Column(modifier = Modifier.width(cardWidth)) {
+    Column(modifier = if (cardWidth != null) Modifier.width(cardWidth) else Modifier.fillMaxWidth()) {
         TvFocusableCard(
             onClick = onClick,
             cornerRadius = cornerRadius,

@@ -4,7 +4,9 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.example.data.model.StalkerConfig
 import com.example.data.model.XtreamCredentials
+import com.example.data.remote.StalkerPortalRepository
 import com.example.data.remote.XtreamUrlBuilder
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
@@ -54,6 +56,35 @@ class CredentialStore(context: Context) {
 
     fun clear() {
         runCatching { prefs.edit().clear().apply() }
+    }
+
+    fun saveStalkerConfig(config: StalkerConfig) {
+        runCatching {
+            val normalizedUrl = StalkerPortalRepository.normalizePortalUrl(config.portalUrl) ?: return
+            val normalizedMac = StalkerPortalRepository.normalizeMacAddress(config.macAddress) ?: return
+            prefs.edit()
+                .putString(KEY_STALKER_URL, encrypt(normalizedUrl))
+                .putString(KEY_STALKER_MAC, encrypt(normalizedMac))
+                .apply()
+        }
+    }
+
+    fun getStalkerConfig(): StalkerConfig? = runCatching {
+        val urlEnc = prefs.getString(KEY_STALKER_URL, null) ?: return null
+        val macEnc = prefs.getString(KEY_STALKER_MAC, null) ?: return null
+        val url = decrypt(urlEnc) ?: return null
+        val mac = decrypt(macEnc) ?: return null
+        if (url.isBlank() || mac.isBlank()) return null
+        StalkerConfig(portalUrl = url, macAddress = mac)
+    }.getOrNull()
+
+    fun clearStalkerConfig() {
+        runCatching {
+            prefs.edit()
+                .remove(KEY_STALKER_URL)
+                .remove(KEY_STALKER_MAC)
+                .apply()
+        }
     }
 
     @Volatile
@@ -118,5 +149,7 @@ class CredentialStore(context: Context) {
         const val KEY_SERVER_URL = "srv_enc"
         const val KEY_USERNAME = "usr_enc"
         const val KEY_PASSWORD = "pwd_enc"
+        const val KEY_STALKER_URL = "stalker_url_enc"
+        const val KEY_STALKER_MAC = "stalker_mac_enc"
     }
 }

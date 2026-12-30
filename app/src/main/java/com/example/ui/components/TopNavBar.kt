@@ -23,27 +23,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LiveTv
-import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,6 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -80,15 +68,10 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.DevicePerformanceProfile
 import com.example.data.model.TopNavTab
-import com.example.ui.theme.TvAccentBlue
-import com.example.ui.theme.TvAccentBlueBright
-import com.example.ui.theme.TvAccentCyan
-import com.example.ui.theme.TvBadgeRed
+import com.example.ui.theme.TvBrandOrange
 import com.example.ui.theme.TvFocusRing
-import com.example.ui.theme.TvGlassBarBg
-import com.example.ui.theme.TvGlassBorder
-import com.example.ui.theme.TvGlassChipBg
 import com.example.ui.theme.TvObsidian
+import com.example.ui.theme.TvScrimDeep
 import com.example.ui.theme.TvTextPrimary
 import com.example.ui.theme.TvTextSecondary
 import kotlinx.coroutines.delay
@@ -98,47 +81,33 @@ import java.util.Locale
 
 private data class PrimaryNavItem(
     val tab: TopNavTab,
-    val labelRes: Int,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
+    val labelRes: Int
 )
 
 private val PrimaryNavItems = listOf(
-    PrimaryNavItem(TopNavTab.FOR_YOU, R.string.nav_home_short, Icons.Filled.Home, Icons.Outlined.Home),
-    PrimaryNavItem(TopNavTab.DIGITAL_TV, R.string.nav_live_short, Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
-    PrimaryNavItem(TopNavTab.MOVIES, R.string.nav_movies, Icons.Filled.Movie, Icons.Outlined.Movie),
-    PrimaryNavItem(TopNavTab.ZDK_SERIALS, R.string.nav_tv_serials, Icons.Filled.Tv, Icons.Outlined.Tv),
-    PrimaryNavItem(TopNavTab.FAVORITES, R.string.nav_favorites, Icons.Filled.Favorite, Icons.Outlined.FavoriteBorder)
+    PrimaryNavItem(TopNavTab.FOR_YOU, R.string.nav_home_short),
+    PrimaryNavItem(TopNavTab.DIGITAL_TV, R.string.nav_live_short),
+    PrimaryNavItem(TopNavTab.MOVIES, R.string.nav_movies),
+    PrimaryNavItem(TopNavTab.SHOWS, R.string.nav_serials_short),
+    PrimaryNavItem(TopNavTab.FAVORITES, R.string.nav_favorites)
 )
 
 private val TopNavOverlayBrush = Brush.verticalGradient(
-    0.0f to TvObsidian.copy(alpha = 0.72f),
-    0.65f to TvObsidian.copy(alpha = 0.24f),
+    0.0f to TvScrimDeep.copy(alpha = 0.62f),
+    0.72f to TvObsidian.copy(alpha = 0.22f),
     1.0f to Color.Transparent
 )
-private val GlassBarFillBrush = Brush.verticalGradient(
-    listOf(Color(0xC2132038), Color(0x9E0A1120))
-)
-private val GlassBarBorderBrush = Brush.verticalGradient(
-    listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.22f))
-)
-private val ActiveTabPillBrush = Brush.verticalGradient(
-    listOf(Color(0xFF4F9CFF), TvAccentBlue, Color(0xFF1D4ED8))
-)
-private val ActiveTabGlowBrush = Brush.horizontalGradient(
-    listOf(TvAccentCyan.copy(alpha = 0.42f), TvAccentBlueBright.copy(alpha = 0.50f), TvAccentCyan.copy(alpha = 0.42f))
-)
-private val BrandPlayBadgeBrush = Brush.linearGradient(
-    listOf(TvAccentCyan, TvAccentBlue, TvBadgeRed)
-)
+private val NavGlassCapsuleBg = Color.Black.copy(alpha = 0.44f)
+private val NavGlassCapsuleBorder = Color.White.copy(alpha = 0.14f)
+private val ActiveTabGlassFill = Color.White.copy(alpha = 0.24f)
+private val FocusedTabGlassFill = Color.White.copy(alpha = 0.16f)
 private val NavPillShape = RoundedCornerShape(50)
 private val NavIconScaleAnim = tween<Float>(durationMillis = 70)
-private val NavFocusedGlassBg = Color.White.copy(alpha = 0.18f)
 
 /**
- * Floating translucent glass top navigation bar inspired by modern NextGen 16:9 Android TV launchers.
- * Displays brand emblem, centered glass pill (Home, Live TV, Movies, TV Serials, Favourites),
- * live clock, Wi-Fi status, Search, and Settings.
+ * Dark transparent glass floating top navigation bar matching the reference 16:9 TV design.
+ * Keeps every existing app section (Search, Home, Live TV, Movies, Serials, Favourites,
+ * Catch Up, Shows/Channels, Settings) wired with crisp D-pad focus navigation.
  */
 @Composable
 fun TvTopNavBar(
@@ -182,78 +151,83 @@ fun TvTopNavBar(
                 WindowInsets.navigationBars.union(WindowInsets.displayCutout)
                     .only(WindowInsetsSides.Horizontal)
             )
-            .padding(horizontal = 24.dp, vertical = 4.dp)
+            .padding(horizontal = 36.dp, vertical = 10.dp)
     ) {
-        val showClock = maxWidth >= 680.dp
-        val showWifi = maxWidth >= 780.dp
+        val showClock = maxWidth >= 700.dp
+        val showUtilityPills = maxWidth >= 960.dp
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Left brand emblem + wordmark
+            // Left slanted two-tone brand wordmark (keeps official app name "Thop TV")
             val wordmark = remember {
                 buildAnnotatedString {
-                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
-                        append("Thop ")
+                    withStyle(
+                        SpanStyle(
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontStyle = FontStyle.Italic
+                        )
+                    ) {
+                        append("Thop")
                     }
-                    withStyle(SpanStyle(color = TvAccentCyan, fontWeight = FontWeight.ExtraBold)) {
+                    withStyle(
+                        SpanStyle(
+                            color = TvBrandOrange,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontStyle = FontStyle.Italic
+                        )
+                    ) {
                         append("TV")
                     }
                 }
             }
-            Row(
+            Box(
                 modifier = Modifier
                     .height(48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .focusProperties { canFocus = false }
                     .clickable { onSelectTab(TopNavTab.FOR_YOU) }
                     .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                contentAlignment = Alignment.CenterStart
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(BrandPlayBadgeBrush),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = stringResource(R.string.cd_app_logo),
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
                 Text(
                     text = wordmark,
-                    fontSize = 18.sp,
-                    letterSpacing = (-0.3).sp,
+                    fontSize = 22.sp,
+                    letterSpacing = (-0.6).sp,
                     maxLines = 1
                 )
             }
 
             Spacer(modifier = Modifier.weight(1f, fill = true))
 
-            // Center translucent dark glass pill with specular top rim
+            // Center frosted dark glass capsule with Search + clean text tabs
             Row(
                 modifier = Modifier
-                    .weight(6f, fill = false)
+                    .weight(8f, fill = false)
                     .clip(NavPillShape)
-                    .background(GlassBarFillBrush)
-                    .border(1.dp, GlassBarBorderBrush, NavPillShape)
+                    .background(NavGlassCapsuleBg)
+                    .border(1.dp, NavGlassCapsuleBorder, NavPillShape)
                     .horizontalScroll(scrollState)
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                NavCapsuleIconButton(
+                    icon = Icons.Filled.Search,
+                    contentDescription = stringResource(R.string.cd_search),
+                    selected = selectedTab == TopNavTab.SEARCH,
+                    testTag = "top_nav_search",
+                    downFocusRequester = downFocusRequester,
+                    onClick = { onSelectTab(TopNavTab.SEARCH) }
+                )
+
                 PrimaryNavItems.forEach { item ->
                     val isSelected = selectedTab == item.tab
                     NavPillTab(
                         label = stringResource(item.labelRes),
-                        icon = if (isSelected) item.selectedIcon else item.unselectedIcon,
                         selected = isSelected,
                         testTag = "top_nav_${item.tab.route}",
                         modifier = if (isSelected && activeTabFocusRequester != null) {
@@ -269,39 +243,33 @@ fun TvTopNavBar(
 
             Spacer(modifier = Modifier.weight(1f, fill = true))
 
-            // Right utility cluster: Clock, Wi-Fi indicator, Search, Settings
+            // Right utility cluster: Clock + frosted quick section pills + circular Settings icon
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (showClock) {
                     Text(
                         text = clockText,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = TvTextSecondary,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.2.sp
+                        ),
+                        color = TvTextSecondary.copy(alpha = 0.85f),
                         maxLines = 1,
-                        modifier = Modifier.padding(end = 6.dp)
+                        modifier = Modifier.padding(end = 4.dp)
                     )
                 }
-                if (showWifi) {
-                    Icon(
-                        imageVector = Icons.Filled.Wifi,
-                        contentDescription = stringResource(R.string.cd_wifi_status),
-                        tint = TvTextSecondary,
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .size(18.dp)
+                if (showUtilityPills) {
+                    NavGlassActionPill(
+                        label = stringResource(R.string.nav_catch_up_short),
+                        selected = selectedTab == TopNavTab.CATCH_UP,
+                        testTag = "top_nav_${TopNavTab.CATCH_UP.route}",
+                        downFocusRequester = downFocusRequester,
+                        onClick = { onSelectTab(TopNavTab.CATCH_UP) }
                     )
                 }
-                NavIconCircle(
-                    icon = Icons.Filled.Search,
-                    contentDescription = stringResource(R.string.cd_search),
-                    selected = selectedTab == TopNavTab.SEARCH,
-                    testTag = "top_nav_search",
-                    downFocusRequester = downFocusRequester,
-                    onClick = { onSelectTab(TopNavTab.SEARCH) }
-                )
                 NavIconCircle(
                     icon = if (selectedTab == TopNavTab.SETTINGS) Icons.Filled.Settings else Icons.Outlined.Settings,
                     contentDescription = stringResource(R.string.cd_settings),
@@ -320,9 +288,59 @@ private fun formatCurrentTime(): String {
 }
 
 @Composable
+private fun NavCapsuleIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    testTag: String,
+    downFocusRequester: FocusRequester? = null,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .focusProperties {
+                if (downFocusRequester != null) down = downFocusRequester
+            }
+            .onFocusChanged { isFocused = it.isFocused }
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(
+                    when {
+                        selected -> ActiveTabGlassFill
+                        isFocused -> FocusedTabGlassFill
+                        else -> Color.Transparent
+                    }
+                )
+                .border(
+                    width = if (isFocused) 1.5.dp else 0.dp,
+                    color = if (isFocused) TvFocusRing else Color.Transparent,
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (selected || isFocused) TvTextPrimary else TvTextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun NavPillTab(
     label: String,
-    icon: ImageVector,
     selected: Boolean,
     testTag: String,
     modifier: Modifier = Modifier,
@@ -334,12 +352,12 @@ private fun NavPillTab(
         null
     } else {
         animateFloatAsState(
-            targetValue = if (isFocused) 1.04f else 1f,
+            targetValue = if (isFocused) 1.03f else 1f,
             animationSpec = NavIconScaleAnim,
             label = "navTabScale"
         )
     }
-    val textColor = if (selected || isFocused) TvTextPrimary else TvTextSecondary
+    val textColor = if (selected || isFocused) TvTextPrimary else TvTextSecondary.copy(alpha = 0.88f)
 
     Box(
         modifier = modifier
@@ -359,59 +377,89 @@ private fun NavPillTab(
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        val pillBgModifier = when {
-            selected -> Modifier.background(ActiveTabPillBrush)
-            isFocused -> Modifier.background(NavFocusedGlassBg)
-            else -> Modifier
-        }
-        val pillBorderWidth = when {
-            isFocused -> 1.5.dp
-            selected -> 1.dp
-            else -> 0.dp
-        }
-        val pillBorderColor = when {
-            isFocused -> TvFocusRing
-            selected -> Color.White.copy(alpha = 0.48f)
-            else -> Color.Transparent
-        }
-        Box(contentAlignment = Alignment.Center) {
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .padding(horizontal = 2.dp)
-                        .clip(NavPillShape)
-                        .background(ActiveTabGlowBrush)
+        Box(
+            modifier = Modifier
+                .height(36.dp)
+                .clip(NavPillShape)
+                .background(
+                    when {
+                        selected -> ActiveTabGlassFill
+                        isFocused -> FocusedTabGlassFill
+                        else -> Color.Transparent
+                    }
                 )
-            }
-            Row(
-                modifier = Modifier
-                    .height(36.dp)
-                    .clip(NavPillShape)
-                    .then(pillBgModifier)
-                    .border(
-                        width = pillBorderWidth,
-                        color = pillBorderColor,
-                        shape = NavPillShape
-                    )
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = textColor,
-                modifier = Modifier.size(16.dp)
-            )
+                .border(
+                    width = if (isFocused) 1.5.dp else 0.dp,
+                    color = if (isFocused) TvFocusRing else Color.Transparent,
+                    shape = NavPillShape
+                )
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
                 color = textColor,
                 maxLines = 1
             )
+        }
+    }
+}
+
+@Composable
+private fun NavGlassActionPill(
+    label: String,
+    selected: Boolean,
+    testTag: String,
+    downFocusRequester: FocusRequester? = null,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            .focusProperties {
+                if (downFocusRequester != null) down = downFocusRequester
             }
+            .onFocusChanged { isFocused = it.isFocused }
+            .clip(NavPillShape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .height(36.dp)
+                .clip(NavPillShape)
+                .background(
+                    when {
+                        selected -> ActiveTabGlassFill
+                        isFocused -> FocusedTabGlassFill
+                        else -> NavGlassCapsuleBg
+                    }
+                )
+                .border(
+                    width = if (isFocused) 1.5.dp else 1.dp,
+                    color = if (isFocused) TvFocusRing else NavGlassCapsuleBorder,
+                    shape = NavPillShape
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = if (selected || isFocused) TvTextPrimary else TvTextSecondary,
+                maxLines = 1
+            )
         }
     }
 }
@@ -430,15 +478,10 @@ private fun NavIconCircle(
         null
     } else {
         animateFloatAsState(
-            targetValue = if (isFocused) 1.07f else 1f,
+            targetValue = if (isFocused) 1.06f else 1f,
             animationSpec = NavIconScaleAnim,
             label = "navIconScale"
         )
-    }
-    val circleColor = when {
-        selected -> TvAccentBlue
-        isFocused -> NavFocusedGlassBg
-        else -> Color.Transparent
     }
 
     Box(
@@ -460,12 +503,18 @@ private fun NavIconCircle(
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(36.dp)
                 .clip(CircleShape)
-                .background(circleColor)
+                .background(
+                    when {
+                        selected -> ActiveTabGlassFill
+                        isFocused -> FocusedTabGlassFill
+                        else -> NavGlassCapsuleBg
+                    }
+                )
                 .border(
-                    width = if (isFocused) 1.5.dp else 0.dp,
-                    color = if (isFocused) TvFocusRing else Color.Transparent,
+                    width = if (isFocused) 1.5.dp else 1.dp,
+                    color = if (isFocused) TvFocusRing else NavGlassCapsuleBorder,
                     shape = CircleShape
                 ),
             contentAlignment = Alignment.Center

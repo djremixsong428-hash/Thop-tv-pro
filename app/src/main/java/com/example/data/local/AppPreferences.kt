@@ -55,6 +55,14 @@ class AppPreferences(private val context: Context) {
         prefs[KEY_AUTHORIZED_MOVIES_FEED_URL].orEmpty()
     }
 
+    val m3uPlaylistUrl: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_M3U_PLAYLIST_URL] ?: DEFAULT_M3U_PLAYLIST_URL
+    }
+
+    val preferredPlayerId: Flow<String> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_PREFERRED_PLAYER_ID] ?: "internal"
+    }
+
     val dismissedUpdateVersionCode: Flow<Int> = context.settingsDataStore.data.map { prefs ->
         prefs[KEY_DISMISSED_UPDATE_CODE] ?: 0
     }
@@ -124,6 +132,18 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setM3uPlaylistUrl(url: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_M3U_PLAYLIST_URL] = url.trim()
+        }
+    }
+
+    suspend fun setPreferredPlayerId(playerId: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_PREFERRED_PLAYER_ID] = playerId.trim().ifEmpty { "internal" }
+        }
+    }
+
     suspend fun setDismissedUpdateVersionCode(versionCode: Int) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_DISMISSED_UPDATE_CODE] = versionCode
@@ -156,6 +176,7 @@ class AppPreferences(private val context: Context) {
         const val SYNC_INTERVAL_TWICE_DAILY_HOURS = 12
         const val SYNC_INTERVAL_ONCE_DAILY_HOURS = 24
         const val DEFAULT_SYNC_INTERVAL_HOURS = SYNC_INTERVAL_TWICE_DAILY_HOURS
+        const val DEFAULT_M3U_PLAYLIST_URL = "https://nexagentv.online/qpnndvkg.m3u"
 
         fun normalizeSyncIntervalHours(hours: Int): Int {
             return if (hours >= SYNC_INTERVAL_ONCE_DAILY_HOURS) {
@@ -187,6 +208,8 @@ class AppPreferences(private val context: Context) {
         private val KEY_CUSTOM_SERIAL_WEB_URL = stringPreferencesKey("custom_serial_web_url")
         private val KEY_ZDK_API_URL = stringPreferencesKey("zdk_authorized_api_url")
         private val KEY_AUTHORIZED_MOVIES_FEED_URL = stringPreferencesKey("authorized_movies_feed_url")
+        private val KEY_M3U_PLAYLIST_URL = stringPreferencesKey("m3u_playlist_url")
+        private val KEY_PREFERRED_PLAYER_ID = stringPreferencesKey("preferred_player_id")
         private val KEY_DISMISSED_UPDATE_CODE = intPreferencesKey("dismissed_update_version_code")
         private val KEY_LAST_CATALOG_SYNC_MS = longPreferencesKey("last_catalog_sync_ms")
         private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")

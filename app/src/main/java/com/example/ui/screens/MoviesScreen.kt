@@ -20,7 +20,9 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,6 +80,9 @@ fun MoviesScreen(
     onClearAuthorizedMoviesFeedUrl: () -> Unit = {},
     onSelectAuthorizedMovieCategory: (String?) -> Unit = {},
     onAuthorizedMovieSearchChange: (String) -> Unit = {},
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
+    onRetrySection: (() -> Unit)? = null,
     firstContentFocusRequester: FocusRequester? = null,
     topNavFocusRequester: FocusRequester? = null
 ) {
@@ -94,7 +99,8 @@ fun MoviesScreen(
     }
 
     val showingAuthorizedFeed = authorizedMoviesUiState != null &&
-        (movies.isEmpty() || selectedCategoryId == FILTER_AUTHORIZED_FEED)
+        selectedCategoryId == FILTER_AUTHORIZED_FEED ||
+        (authorizedMoviesUiState != null && movies.isEmpty() && !isLoading && errorMessage == null)
 
     val filteredMovies = when (selectedCategoryId) {
         com.example.data.remote.HindiMarathiFilter.FILTER_HINDI -> hindiMovies
@@ -157,6 +163,18 @@ fun MoviesScreen(
                                 .background(TvGlassBarBg)
                                 .border(0.75.dp, TvGlassBorder, RoundedCornerShape(50))
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                    if (onRetrySection != null) {
+                        TvActionButton(
+                            label = stringResource(R.string.action_retry),
+                            icon = Icons.Filled.Refresh,
+                            isPrimary = false,
+                            onClick = onRetrySection,
+                            modifier = Modifier.focusProperties {
+                                if (topNavFocusRequester != null) up = topNavFocusRequester
+                            },
+                            testTag = "movies_retry_section_button"
                         )
                     }
                     if (authorizedMoviesUiState != null) {
@@ -226,7 +244,27 @@ fun MoviesScreen(
                 Spacer(modifier = Modifier.height(14.dp))
             }
 
-            if (showingAuthorizedFeed && authorizedMoviesUiState != null) {
+            if (isLoading && movies.isEmpty() && selectedCategoryId != FILTER_AUTHORIZED_FEED) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = com.example.ui.theme.TvBadgeRed,
+                            strokeWidth = 3.dp
+                        )
+                        Text(
+                            text = stringResource(R.string.loading_movies),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TvTextSecondary
+                        )
+                    }
+                }
+            } else if (showingAuthorizedFeed && authorizedMoviesUiState != null) {
                 AuthorizedMoviesFeedContent(
                     uiState = authorizedMoviesUiState,
                     onRetry = onRetryAuthorizedMovies,
@@ -240,8 +278,14 @@ fun MoviesScreen(
             } else if (filteredMovies.isEmpty()) {
                 EmptyStatePanel(
                     icon = Icons.Filled.Movie,
-                    title = stringResource(R.string.empty_category_title),
-                    subtitle = stringResource(R.string.empty_category_body)
+                    title = if (errorMessage != null) "Movies Unavailable" else stringResource(R.string.empty_category_title),
+                    subtitle = errorMessage ?: stringResource(R.string.empty_category_body),
+                    actionLabel = if (onRetrySection != null && (errorMessage != null || movies.isEmpty())) {
+                        stringResource(R.string.action_retry_provider)
+                    } else null,
+                    onAction = if (errorMessage != null || movies.isEmpty()) onRetrySection else null,
+                    actionFocusRequester = firstContentFocusRequester,
+                    upFocusRequester = topNavFocusRequester
                 )
             } else {
                 LazyVerticalGrid(
@@ -253,7 +297,7 @@ fun MoviesScreen(
                 ) {
                     itemsIndexed(
                         items = filteredMovies,
-                        key = { _, m -> m.streamId },
+                        key = { idx, m -> "${m.streamId}_$idx" },
                         contentType = { _, _ -> "movie_widescreen_card" }
                     ) { index, movie ->
                         val isFav = XtreamRepository.compositeKey(ContentType.MOVIE, movie.streamId) in favoriteKeys
@@ -263,7 +307,7 @@ fun MoviesScreen(
                             imageUrl = movie.backdropUrl ?: movie.posterUrl,
                             bottomCenterBadge = if (index < 6) recentlyAddedLabel else null,
                             aspectRatio = 16f / 9f,
-                            cardWidth = 212.dp,
+                            cardWidth = null,
                             fallbackIcon = Icons.Filled.Movie,
                             isFavorite = isFav,
                             showSubtitleBelow = false,

@@ -23,21 +23,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.DevicePerformanceProfile
 import com.example.data.model.ContentType
@@ -54,17 +52,11 @@ import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.MediaPosterCard
 import com.example.ui.components.ReleaseSummaryCard
 import com.example.ui.components.SectionHeader
-import com.example.ui.components.TvActionButton
-import com.example.ui.components.TvHeroBanner
+import com.example.ui.components.TvSpotlightBackdrop
+import com.example.ui.components.TvSpotlightHero
 import com.example.ui.components.contentTypeIcon
 import com.example.ui.theme.TvObsidian
-
-private val HomeBackdropScrimBrush = Brush.verticalGradient(
-    0.0f to TvObsidian.copy(alpha = 0.28f),
-    0.45f to TvObsidian.copy(alpha = 0.42f),
-    0.82f to TvObsidian.copy(alpha = 0.92f),
-    1.0f to TvObsidian
-)
+import com.example.ui.theme.TvTextPrimary
 
 private sealed interface RecentShowcaseItem {
     val stableKey: String
@@ -153,14 +145,37 @@ fun HomeScreen(
     }
     val topLive = remember(snapshot.liveChannels, rowLimit) { snapshot.liveChannels.take(rowLimit) }
 
-    val previewBackdrop = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_tv_home_backdrop_1798161991534)
-    } else {
-        null
+    val recentlyWatchedChannels = remember(recentHistory, snapshot.liveChannels) {
+        val byId = snapshot.liveChannels.associateBy { it.streamId }
+        val fromHistory = recentHistory
+            .filter { it.contentType == ContentType.LIVE }
+            .mapNotNull { byId[it.id] }
+            .distinctBy { it.streamId }
+            .take(minOf(10, rowLimit))
+        if (fromHistory.isNotEmpty()) fromHistory else snapshot.liveChannels.take(1)
     }
+    val liveCategorySections = remember(snapshot.liveChannels, snapshot.liveCategories) {
+        buildLiveCategorySections(snapshot.liveChannels, snapshot.liveCategories)
+    }
+    val featuredChannel = recentlyWatchedChannels.firstOrNull() ?: snapshot.liveChannels.firstOrNull()
+    val featuredHero = heroItems.firstOrNull()
+    val useLiveHero = featuredChannel != null
+    val heroTitle = featuredChannel?.name ?: featuredHero?.title ?: stringResource(R.string.app_name)
+    val heroLogoUrl = if (useLiveHero) featuredChannel?.iconUrl else featuredHero?.imageUrl
+    val heroFavKey = if (useLiveHero && featuredChannel != null) {
+        XtreamRepository.compositeKey(ContentType.LIVE, featuredChannel.streamId)
+    } else if (featuredHero != null) {
+        XtreamRepository.compositeKey(featuredHero.contentType, featuredHero.id)
+    } else {
+        ""
+    }
+    val isHeroFav = heroFavKey.isNotEmpty() && heroFavKey in favoriteKeys
 
+    val recentRowFocusRequester = remember { FocusRequester() }
     val moviesRowFocusRequester = remember { FocusRequester() }
     val seeAllLabel = stringResource(R.string.action_see_all)
+    val watchLiveLabel = stringResource(R.string.action_watch_live)
+    val watchNowLabel = stringResource(R.string.action_watch_now)
     val moviesFeatured = remember(snapshot.movies, rowLimit) {
         snapshot.movies.take(rowLimit)
     }
@@ -170,7 +185,13 @@ fun HomeScreen(
             .fillMaxSize()
             .background(TvObsidian)
     ) {
-        val heroHeight = (maxHeight * 0.48f).coerceIn(200.dp, 344.dp)
+        // Full-screen mountain & lake atmospheric backdrop spanning hero and channel rows
+        TvSpotlightBackdrop()
+
+        val startPadding = 42.dp
+        val cardSpacing = 12.dp
+        val heroHeight = (maxHeight * 0.49f).coerceIn(220.dp, 354.dp)
+        val liveCardWidth = ((maxWidth - startPadding - cardSpacing * 4) / 4.35f).coerceIn(190.dp, 260.dp)
         val cardWidth = ((maxWidth - 48.dp - 50.dp) / 5.65f).coerceIn(136.dp, 212.dp)
 
         LazyColumn(
@@ -179,20 +200,55 @@ fun HomeScreen(
                 .fillMaxSize()
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Full-bleed featured hero banner driven strictly by real catalog heroItems
-            if (heroItems.isNotEmpty()) {
+            // Minimalist left-aligned hero spotlight matching the exact reference screenshot
+            if (useLiveHero || featuredHero != null) {
                 item(key = "home_hero_banner", contentType = "hero") {
-                    TvHeroBanner(
-                        items = heroItems,
-                        onPlay = onPlayHero,
-                        onMoreInfo = onHeroInfo,
+                    TvSpotlightHero(
+                        title = heroTitle,
+                        logoUrl = heroLogoUrl,
+                        buttonLabel = if (useLiveHero || featuredHero?.isLive == true) watchLiveLabel else watchNowLabel,
+                        isFavorite = isHeroFav,
+                        onWatchClick = {
+                            if (featuredChannel != null) {
+                                onPlayLive(featuredChannel, snapshot.liveChannels)
+                            } else if (featuredHero != null) {
+                                onPlayHero(featuredHero)
+                            }
+                        },
+                        onFavoriteClick = {
+                            if (featuredChannel != null) {
+                                onToggleFavorite(
+                                    featuredChannel.streamId,
+                                    ContentType.LIVE,
+                                    featuredChannel.name,
+                                    featuredChannel.categoryName,
+                                    featuredChannel.iconUrl,
+                                    "m3u8",
+                                    featuredChannel.categoryId
+                                )
+                            } else if (featuredHero != null) {
+                                onToggleFavorite(
+                                    featuredHero.id,
+                                    featuredHero.contentType,
+                                    featuredHero.title,
+                                    featuredHero.metadataLine,
+                                    featuredHero.imageUrl,
+                                    "mp4",
+                                    featuredHero.categoryId
+                                )
+                            }
+                        },
                         height = heroHeight,
-                        isScreenActive = isScreenActive,
+                        startPadding = startPadding,
                         firstContentFocusRequester = firstContentFocusRequester,
                         topNavFocusRequester = topNavFocusRequester,
-                        downFocusRequester = moviesRowFocusRequester
+                        downFocusRequester = if (recentlyWatchedChannels.isNotEmpty()) {
+                            recentRowFocusRequester
+                        } else {
+                            moviesRowFocusRequester
+                        }
                     )
                 }
             } else {
@@ -205,7 +261,93 @@ fun HomeScreen(
                 }
             }
 
-            // Row 1: Movies (visible directly below the hero banner)
+            // Row 1: Recently Watched Channels (matches reference screenshot placement & card style)
+            if (recentlyWatchedChannels.isNotEmpty()) {
+                item(key = "home_recent_channels_row", contentType = "live_category_row") {
+                    androidx.compose.foundation.layout.Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.section_recently_watched_channels),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.2).sp
+                            ),
+                            color = TvTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = startPadding)
+                        )
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(start = startPadding, end = startPadding),
+                            horizontalArrangement = Arrangement.spacedBy(cardSpacing)
+                        ) {
+                            itemsIndexed(
+                                items = recentlyWatchedChannels,
+                                key = { _, ch -> "rwc_${ch.streamId}" },
+                                contentType = { _, _ -> "live_channel_card" }
+                            ) { index, channel ->
+                                val isFav = XtreamRepository.compositeKey(ContentType.LIVE, channel.streamId) in favoriteKeys
+                                Box(
+                                    modifier = if (index == 0) Modifier.focusRequester(recentRowFocusRequester) else Modifier
+                                ) {
+                                    LiveCategoryChannelCard(
+                                        channel = channel,
+                                        cardWidth = liveCardWidth,
+                                        isFavorite = isFav,
+                                        onClick = { onPlayLive(channel, snapshot.liveChannels) },
+                                        onFavoriteClick = {
+                                            onToggleFavorite(
+                                                channel.streamId,
+                                                ContentType.LIVE,
+                                                channel.name,
+                                                channel.categoryName,
+                                                channel.iconUrl,
+                                                "m3u8",
+                                                channel.categoryId
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live TV Category rows right below (top row peeks cleanly at the bottom edge of 720p)
+            if (liveCategorySections.isNotEmpty()) {
+                items(
+                    items = liveCategorySections.take(3),
+                    key = { "home_${it.key}" },
+                    contentType = { "live_category_row" }
+                ) { section ->
+                    LiveCategoryRow(
+                        section = section,
+                        cardWidth = liveCardWidth,
+                        startPadding = startPadding,
+                        cardSpacing = cardSpacing,
+                        allFilteredChannels = snapshot.liveChannels,
+                        favoriteKeys = favoriteKeys,
+                        onPlayChannel = onPlayLive,
+                        onToggleFavorite = { channel ->
+                            onToggleFavorite(
+                                channel.streamId,
+                                ContentType.LIVE,
+                                channel.name,
+                                channel.categoryName,
+                                channel.iconUrl,
+                                "m3u8",
+                                channel.categoryId
+                            )
+                        }
+                    )
+                }
+            }
+
+            // Movies row (preserved below the channel rows)
             if (moviesFeatured.isNotEmpty()) {
                 item(key = "home_movies_primary_row", contentType = "row") {
                     SectionHeader(
@@ -272,7 +414,7 @@ fun HomeScreen(
                         icon = Icons.Filled.Tv,
                         trailingText = seeAllLabel,
                         onSeeAllClick = if (onSelectTab != null) {
-                            { onSelectTab(TopNavTab.ZDK_SERIALS) }
+                            { onSelectTab(TopNavTab.SHOWS) }
                         } else null,
                         seeAllTestTag = "home_serials_see_all",
                         modifier = Modifier.padding(horizontal = 24.dp)

@@ -118,7 +118,10 @@ class MainActivity : ComponentActivity() {
                             appPreferences = appContainer.preferences,
                             zdkSerialsRepository = appContainer.zdkSerialsRepository,
                             authorizedMoviesFeedRepository = appContainer.authorizedMoviesFeedRepository,
-                            importedSerialsRepository = appContainer.importedSerialsRepository
+                            importedSerialsRepository = appContainer.importedSerialsRepository,
+                            m3uPlaylistRepository = appContainer.m3uPlaylistRepository,
+                            stalkerPortalRepository = appContainer.stalkerPortalRepository,
+                            credentialStore = appContainer.credentialStore
                         )
                     )
                     LaunchedEffect(openUpdateDialogRequested) {
@@ -164,6 +167,7 @@ private fun MyAndroidTvApp(
     val autoSyncIntervalHours by viewModel.autoSyncIntervalHours.collectAsStateWithLifecycle()
     val customSerialWebsiteName by viewModel.customSerialWebsiteName.collectAsStateWithLifecycle()
     val customSerialWebsiteUrl by viewModel.customSerialWebsiteUrl.collectAsStateWithLifecycle()
+    val preferredPlayerId by viewModel.preferredPlayerId.collectAsStateWithLifecycle()
     val zdkUiState by viewModel.zdkUiState.collectAsStateWithLifecycle()
     val authorizedMoviesUiState by viewModel.authorizedMoviesUiState.collectAsStateWithLifecycle()
 
@@ -267,7 +271,37 @@ private fun MyAndroidTvApp(
                         onOpenUpdateDialog = viewModel::openUpdateDialog,
                         onDownloadApk = { viewModel.downloadLatestApk(settingsHostContext) },
                         onCopyDownloadLink = viewModel::copyApkDownloadLink,
-                        onOpenExternalUrl = { url -> viewModel.openReleaseExternalUrl(url, settingsHostContext) }
+                        onOpenExternalUrl = { url -> viewModel.openReleaseExternalUrl(url, settingsHostContext) },
+                        m3uPlaylistUrl = uiState.m3uPlaylistUrl,
+                        m3uChannelCount = uiState.m3uChannels.size,
+                        m3uEpgUrl = uiState.m3uEpgUrl,
+                        isLoadingM3u = uiState.isLoadingM3u,
+                        m3uErrorMessage = uiState.m3uErrorMessage,
+                        onSaveM3uUrl = viewModel::saveM3uPlaylistUrl,
+                        onRefreshM3u = { viewModel.refreshM3uPlaylist(forceRefresh = true) },
+                        onClearM3u = viewModel::clearM3uPlaylist,
+                        preferredPlayerId = preferredPlayerId,
+                        onSelectPreferredPlayer = viewModel::setPreferredPlayerId,
+                        onCopyM3uUrlForDesktop = { url ->
+                            val copied = com.example.ui.player.ExternalPlayerLauncher.copyUrlToClipboard(
+                                settingsHostContext,
+                                "M3U Playlist",
+                                url
+                            )
+                            android.widget.Toast.makeText(
+                                settingsHostContext,
+                                if (copied) "Playlist URL copied for AuthoIPTV (PC/Mac)" else "No valid playlist URL to copy",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        stalkerPortalUrl = uiState.stalkerPortalUrl,
+                        stalkerMacAddress = uiState.stalkerMacAddress,
+                        stalkerChannelCount = uiState.stalkerChannels.size,
+                        isLoadingStalker = uiState.isLoadingStalker,
+                        stalkerErrorMessage = uiState.stalkerErrorMessage,
+                        onConnectStalker = viewModel::connectStalkerPortal,
+                        onRefreshStalker = viewModel::refreshStalkerPortal,
+                        onClearStalker = viewModel::clearStalkerPortal
                     )
                 }
 
@@ -351,31 +385,57 @@ private fun MyAndroidTvApp(
                                 onOpenGitHubSettings = viewModel::openGitHubSettings,
                                 onCopyDownloadLink = viewModel::copyApkDownloadLink,
                                 onOpenDownloadLink = { url -> viewModel.openReleaseExternalUrl(url, guestHostContext) },
+                                recentHistory = recentHistory,
+                                favoriteKeys = favoriteKeys,
+                                extraLiveChannels = remember(uiState.m3uChannels, uiState.stalkerChannels) {
+                                    uiState.m3uChannels + uiState.stalkerChannels
+                                },
+                                onToggleFavorite = { ch ->
+                                    viewModel.toggleFavorite(
+                                        id = ch.streamId,
+                                        type = ContentType.LIVE,
+                                        title = ch.name,
+                                        subtitle = ch.categoryName,
+                                        imageUrl = ch.iconUrl,
+                                        containerExtension = "m3u8",
+                                        categoryId = ch.categoryId
+                                    )
+                                },
                                 firstContentFocusRequester = contentFocusRequester,
                                 topNavFocusRequester = topNavFocusRequester
                             )
                         }
-                        TopNavTab.DIGITAL_TV -> LiveTvScreen(
-                            categories = emptyList(),
-                            channels = com.example.data.local.BuiltInChannels.liveChannels,
-                            selectedCategoryId = uiState.selectedLiveCategoryId,
-                            favoriteKeys = favoriteKeys,
-                            onSelectCategory = viewModel::selectLiveCategory,
-                            onPlayChannel = viewModel::playLiveChannel,
-                            onToggleFavorite = { ch ->
-                                viewModel.toggleFavorite(
-                                    id = ch.streamId,
-                                    type = ContentType.LIVE,
-                                    title = ch.name,
-                                    subtitle = ch.categoryName,
-                                    imageUrl = ch.iconUrl,
-                                    containerExtension = "m3u8",
-                                    categoryId = ch.categoryId
+                        TopNavTab.DIGITAL_TV -> {
+                            val mergedGuestChannels = remember(uiState.m3uChannels, uiState.stalkerChannels) {
+                                com.example.data.local.BuiltInChannels.mergeWith(
+                                    uiState.m3uChannels + uiState.stalkerChannels
                                 )
-                            },
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester
-                        )
+                            }
+                            val mergedGuestCategories = remember(uiState.m3uCategories, uiState.stalkerCategories) {
+                                uiState.m3uCategories + uiState.stalkerCategories
+                            }
+                            LiveTvScreen(
+                                categories = mergedGuestCategories,
+                                channels = mergedGuestChannels,
+                                selectedCategoryId = uiState.selectedLiveCategoryId,
+                                favoriteKeys = favoriteKeys,
+                                onSelectCategory = viewModel::selectLiveCategory,
+                                onPlayChannel = viewModel::playLiveChannel,
+                                onToggleFavorite = { ch ->
+                                    viewModel.toggleFavorite(
+                                        id = ch.streamId,
+                                        type = ContentType.LIVE,
+                                        title = ch.name,
+                                        subtitle = ch.categoryName,
+                                        imageUrl = ch.iconUrl,
+                                        containerExtension = "m3u8",
+                                        categoryId = ch.categoryId
+                                    )
+                                },
+                                firstContentFocusRequester = contentFocusRequester,
+                                topNavFocusRequester = topNavFocusRequester
+                            )
+                        }
                         TopNavTab.MOVIES -> MoviesScreen(
                             categories = emptyList(),
                             movies = emptyList(),
@@ -412,10 +472,17 @@ private fun MyAndroidTvApp(
                             topNavFocusRequester = topNavFocusRequester
                         )
                         TopNavTab.SEARCH -> {
-                            val guestSnapshot = remember {
+                            val guestSnapshot = remember(
+                                uiState.m3uChannels,
+                                uiState.m3uCategories,
+                                uiState.stalkerChannels,
+                                uiState.stalkerCategories
+                            ) {
                                 com.example.data.repository.CatalogSnapshot(
-                                    liveCategories = emptyList(),
-                                    liveChannels = com.example.data.local.BuiltInChannels.liveChannels,
+                                    liveCategories = uiState.m3uCategories + uiState.stalkerCategories,
+                                    liveChannels = com.example.data.local.BuiltInChannels.mergeWith(
+                                        uiState.m3uChannels + uiState.stalkerChannels
+                                    ),
                                     movieCategories = emptyList(),
                                     movies = emptyList(),
                                     seriesCategories = emptyList(),
@@ -466,7 +533,29 @@ private fun MyAndroidTvApp(
                 }
 
                 catalogState is CatalogUiState.Ready -> {
-                    val snapshot = catalogState.snapshot
+                    val baseSnapshot = catalogState.snapshot
+                    val snapshot = remember(
+                        baseSnapshot,
+                        uiState.m3uChannels,
+                        uiState.m3uCategories,
+                        uiState.stalkerChannels,
+                        uiState.stalkerCategories
+                    ) {
+                        val combinedExtraChannels = uiState.m3uChannels + uiState.stalkerChannels
+                        val combinedExtraCategories = uiState.m3uCategories + uiState.stalkerCategories
+                        if (combinedExtraChannels.isEmpty()) {
+                            baseSnapshot
+                        } else {
+                            val existingIds = baseSnapshot.liveChannels.mapTo(HashSet()) { it.streamId }
+                            val extraChannels = combinedExtraChannels.filter { it.streamId !in existingIds }
+                            val existingCatIds = baseSnapshot.liveCategories.mapTo(HashSet()) { it.id }
+                            val extraCategories = combinedExtraCategories.filter { it.id !in existingCatIds }
+                            baseSnapshot.copy(
+                                liveChannels = baseSnapshot.liveChannels + extraChannels,
+                                liveCategories = baseSnapshot.liveCategories + extraCategories
+                            )
+                        }
+                    }
                     when (uiState.selectedTab) {
                         TopNavTab.FOR_YOU -> {
                             val homeHostContext = LocalContext.current
@@ -557,6 +646,14 @@ private fun MyAndroidTvApp(
                                     categoryId = m.categoryId
                                 )
                             },
+                            isLoading = uiState.isLoadingMovies,
+                            errorMessage = uiState.sectionErrorMovies,
+                            onRetrySection = {
+                                viewModel.ensureSectionLoaded(
+                                    com.example.data.repository.CatalogSection.MOVIES,
+                                    forceRefresh = true
+                                )
+                            },
                             firstContentFocusRequester = contentFocusRequester,
                             topNavFocusRequester = topNavFocusRequester,
                             authorizedMoviesUiState = authorizedMoviesUiState,
@@ -594,6 +691,14 @@ private fun MyAndroidTvApp(
                             customStreamUrl = customSerialWebsiteUrl,
                             onSaveCustomStream = viewModel::saveCustomSerialWebsite,
                             onPlayCustomStream = viewModel::playCustomSerialStream,
+                            isLoading = uiState.isLoadingSeries,
+                            errorMessage = uiState.sectionErrorSeries,
+                            onRetrySection = {
+                                viewModel.ensureSectionLoaded(
+                                    com.example.data.repository.CatalogSection.SERIES,
+                                    forceRefresh = true
+                                )
+                            },
                             firstContentFocusRequester = contentFocusRequester,
                             topNavFocusRequester = topNavFocusRequester
                         )
@@ -723,7 +828,7 @@ private fun MyAndroidTvApp(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(top = 56.dp, end = 24.dp)
+                    .padding(top = 72.dp, end = 36.dp)
             ) {
                 AnimatedVisibility(
                     visible = updateBadgeInfo != null && !uiState.showUpdateDialog && uiState.activePlayback == null,
@@ -848,6 +953,7 @@ private fun MyAndroidTvApp(
                                 categoryId = selectedMovie.categoryId
                             )
                         },
+                        onRetry = viewModel::retryMovieDetails,
                         onClose = viewModel::closeMovieDetails
                     )
                 }
@@ -878,6 +984,7 @@ private fun MyAndroidTvApp(
                                 categoryId = selectedSeries.categoryId
                             )
                         },
+                        onRetry = viewModel::retrySeriesDetails,
                         onClose = viewModel::closeSeriesDetails
                     )
                 }
@@ -907,7 +1014,10 @@ private fun MyAndroidTvApp(
                     onSwitchChannel = viewModel::switchLiveChannel,
                     onPlayNextEpisode = { viewModel.playNextEpisodeIfAvailable() },
                     onSaveProgress = viewModel::savePlaybackProgress,
-                    onClose = viewModel::closePlayer
+                    onClose = viewModel::closePlayer,
+                    channelList = uiState.activeChannelQueue,
+                    onSelectChannel = viewModel::selectLiveChannelFromPlayer,
+                    preferredPlayer = com.example.ui.player.ExternalPlayerApp.fromId(preferredPlayerId)
                 )
             }
 
