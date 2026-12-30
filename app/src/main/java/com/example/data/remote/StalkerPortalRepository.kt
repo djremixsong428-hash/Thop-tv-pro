@@ -103,23 +103,53 @@ class StalkerPortalRepository(
                 activeToken = token
                 activeConfig = normalizedConfig
 
+                // Standard Ministra session activation step (no spoofed serials or device signatures)
+                performGetProfile(
+                    endpoint = endpoint,
+                    mac = normalizedMac,
+                    token = token,
+                    portalBaseUrl = normalizedUrl
+                )
+
                 val genresBody = executePortalGet(
                     endpoint = endpoint,
                     mac = normalizedMac,
                     token = token,
+                    portalBaseUrl = normalizedUrl,
                     query = "type=itv&action=get_genres&JsHttpRequest=1-xml"
                 )
+                if (isAuthorizationFailure(genresBody)) {
+                    throw IOException("Portal rejected the MAC address (Authorization failed). Verify that your MAC is registered and active.")
+                }
                 val categoriesById = parseGenres(genresBody)
 
                 val channelsBody = executePortalGet(
                     endpoint = endpoint,
                     mac = normalizedMac,
                     token = token,
-                    query = "type=itv&action=get_all_channels&JsHttpRequest=1-xml"
+                    portalBaseUrl = normalizedUrl,
+                    query = "type=itv&action=get_all_channels&force_ch_link_check=&JsHttpRequest=1-xml"
                 )
-                val catalog = parseAllChannels(channelsBody, categoriesById)
+                if (isAuthorizationFailure(channelsBody)) {
+                    throw IOException("Portal rejected the MAC address (Authorization failed). Verify that your MAC is registered and active.")
+                }
+                var catalog = parseAllChannels(channelsBody, categoriesById, normalizedUrl)
+
+                // Many Ministra servers disable get_all_channels or return empty data unless get_ordered_list is queried.
                 if (catalog.channels.isEmpty()) {
-                    throw IOException("Connected to portal, but no Live TV channels were returned.")
+                    catalog = fetchOrderedListFallback(
+                        endpoint = endpoint,
+                        mac = normalizedMac,
+                        token = token,
+                        portalBaseUrl = normalizedUrl,
+                        categoriesById = categoriesById
+                    )
+                }
+
+                if (catalog.channels.isEmpty()) {
+                    throw IOException(
+                        "Connected to portal, but no Live TV channels were returned. Check that your MAC address is active and authorized on this portal."
+                    )
                 }
 
                 val entry = CachedCatalog(
@@ -180,6 +210,12 @@ class StalkerPortalRepository(
                     activeEndpoint = endpoint
                     activeToken = token
                     activeConfig = normalizedConfig
+                    performGetProfile(
+                        endpoint = endpoint,
+                        mac = normalizedMac,
+                        token = token,
+                        portalBaseUrl = normalizedUrl
+                    )
                 }
 
                 val encodedCmd = URLEncoder.encode(cmd, "UTF-8")
@@ -187,24 +223,32 @@ class StalkerPortalRepository(
                     endpoint = endpoint,
                     mac = normalizedMac,
                     token = token,
+                    portalBaseUrl = normalizedUrl,
                     query = "type=itv&action=create_link&cmd=$encodedCmd&series=&forced_storage=0&disable_ad=0&download=0&JsHttpRequest=1-xml"
                 )
-                var resolved = parseCreateLinkUrl(responseBody)
+                var resolved = if (isAuthorizationFailure(responseBody)) null else parseCreateLinkUrl(responseBody)
 
-                // Token may have expired — refresh handshake once and retry create_link
+                // Token may have expired — refresh handshake + profile once and retry create_link
                 if (resolved == null) {
                     val pair = performHandshake(normalizedConfig)
                     endpoint = pair.first
                     token = pair.second
                     activeEndpoint = endpoint
                     activeToken = token
+                    performGetProfile(
+                        endpoint = endpoint,
+                        mac = normalizedMac,
+                        token = token,
+                        portalBaseUrl = normalizedUrl
+                    )
                     responseBody = executePortalGet(
                         endpoint = endpoint,
                         mac = normalizedMac,
                         token = token,
+                        portalBaseUrl = normalizedUrl,
                         query = "type=itv&action=create_link&cmd=$encodedCmd&series=&forced_storage=0&disable_ad=0&download=0&JsHttpRequest=1-xml"
                     )
-                    resolved = parseCreateLinkUrl(responseBody)
+                    resolved = if (isAuthorizationFailure(responseBody)) null else parseCreateLinkUrl(responseBody)
                 }
 
                 resolved ?: throw IOException("Portal did not return a playable stream URL for this channel.")
@@ -233,6 +277,7 @@ class StalkerPortalRepository(
                     endpoint = endpoint,
                     mac = config.macAddress,
                     token = null,
+                    portalBaseUrl = config.portalUrl,
                     query = "type=stb&action=handshake&token=&JsHttpRequest=1-xml"
                 )
                 val token = parseHandshakeToken(body)
@@ -247,19 +292,91 @@ class StalkerPortalRepository(
         throw lastError ?: IOException("Unable to reach Stalker Portal endpoint.")
     }
 
+    private fun performGetProfile(
+        endpoint: String,
+        mac: String,
+        token: String,
+        portalBaseUrl: String
+    ) {
+        // Best-effort standard Ministra initialization; some lightweight servers omit profile data.
+        runCatching {
+            executePortalGet(
+                endpoint = endpoint,
+                mac = mac,
+                token = token,
+                portalBaseUrl = portalBaseUrl,
+                query = "type=stb&action=get_profile&hd=1&num_banks=2&stb_type=MAG250&client_type=STB&JsHttpRequest=1-xml"
+            )
+        }
+    }
+
+    private fun fetchOrderedListFallback(
+        endpoint: String,
+        mac: String,
+        token: String,
+        portalBaseUrl: String,
+        categoriesById: Map<String, Category>
+    ): StalkerCatalogResult {
+        val combinedChannels = ArrayList<LiveChannel>(256)
+        val combinedCategories = LinkedHashMap<String, Category>()
+        val seenIds = HashSet<String>(256)
+
+        for (page in 1..MAX_ORDERED_LIST_PAGES) {
+            val body = runCatching {
+                executePortalGet(
+                    endpoint = endpoint,
+                    mac = mac,
+                    token = token,
+                    portalBaseUrl = portalBaseUrl,
+                    query = "type=itv&action=get_ordered_list&genre=*&force_ch_link_check=&fav=0&sortby=number&hd=0&p=$page&JsHttpRequest=1-xml"
+                )
+            }.getOrNull() ?: break
+
+            if (isAuthorizationFailure(body)) {
+                throw IOException("Portal rejected the MAC address (Authorization failed). Verify that your MAC is registered and active.")
+            }
+
+            val pageResult = parseAllChannels(body, categoriesById, portalBaseUrl)
+            if (pageResult.channels.isEmpty()) break
+
+            var addedAny = false
+            for (ch in pageResult.channels) {
+                if (combinedChannels.size >= MAX_CHANNELS) break
+                if (seenIds.add(ch.streamId)) {
+                    combinedChannels.add(ch)
+                    addedAny = true
+                }
+            }
+            for (cat in pageResult.categories) {
+                combinedCategories.putIfAbsent(cat.id, cat)
+            }
+            if (!addedAny || combinedChannels.size >= MAX_CHANNELS) break
+
+            val totalItems = parseTotalItems(body)
+            if (totalItems != null && combinedChannels.size >= totalItems) break
+        }
+
+        return StalkerCatalogResult(
+            channels = combinedChannels,
+            categories = combinedCategories.values.toList()
+        )
+    }
+
     private fun executePortalGet(
         endpoint: String,
         mac: String,
         token: String?,
+        portalBaseUrl: String,
         query: String
     ): String {
         val separator = if (endpoint.contains('?')) '&' else '?'
         val url = "$endpoint$separator$query"
-        val encodedMac = URLEncoder.encode(mac, "UTF-8")
+        // mac is strictly validated to AA:BB:CC:DD:EE:FF before calling executePortalGet.
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", PORTAL_USER_AGENT)
-            .header("Cookie", "mac=$encodedMac; stb_lang=en; timezone=UTC")
+            .header("Referer", "$portalBaseUrl/c/")
+            .header("Cookie", "mac=$mac; stb_lang=en; timezone=UTC")
             .header("Accept", "application/json, text/plain, */*")
         if (!token.isNullOrBlank()) {
             builder.header("Authorization", "Bearer $token")
@@ -381,6 +498,7 @@ class StalkerPortalRepository(
         private const val MAX_RESPONSE_BYTES = 15 * 1024 * 1024
         private const val MAX_CACHE_BYTES = 20 * 1024 * 1024
         private const val MAX_CHANNELS = 15_000
+        private const val MAX_ORDERED_LIST_PAGES = 50
         private const val FRESH_CACHE_MS = 30L * 60L * 1000L
         private const val PORTAL_USER_AGENT = "ThopTV-AndroidTV/1.1 (Stalker-Client)"
 
@@ -423,16 +541,33 @@ class StalkerPortalRepository(
             root.optJSONObject("js")?.optString("token")?.takeIf { it.isNotBlank() && it != "null" }
         }.getOrNull()
 
+        internal fun isAuthorizationFailure(body: String): Boolean {
+            val trimmed = body.trim()
+            return trimmed.startsWith("Authorization failed", ignoreCase = true) ||
+                trimmed.equals("Forbidden", ignoreCase = true)
+        }
+
+        internal fun parseTotalItems(jsonBody: String): Int? = runCatching {
+            val js = JSONObject(jsonBody).optJSONObject("js") ?: return@runCatching null
+            val raw = js.opt("total_items")?.toString()?.trim()?.toIntOrNull()
+            raw?.takeIf { it > 0 }
+        }.getOrNull()
+
         internal fun parseGenres(jsonBody: String): Map<String, Category> {
             val result = LinkedHashMap<String, Category>()
             runCatching {
                 val root = JSONObject(jsonBody)
-                val jsArray = root.optJSONArray("js") ?: return@runCatching
+                val js = root.opt("js")
+                val jsArray = when (js) {
+                    is JSONArray -> js
+                    is JSONObject -> js.optJSONArray("data")
+                    else -> null
+                } ?: return@runCatching
                 for (i in 0 until jsArray.length()) {
                     val obj = jsArray.optJSONObject(i) ?: continue
-                    val rawId = obj.optString("id").trim()
+                    val rawId = obj.opt("id")?.toString()?.trim().orEmpty()
                     val title = obj.optString("title").trim()
-                    if (rawId.isEmpty() || title.isEmpty() || rawId == "*") continue
+                    if (rawId.isEmpty() || rawId == "null" || title.isEmpty() || rawId == "*") continue
                     result[rawId] = Category(
                         id = "$CATEGORY_PREFIX${rawId}",
                         name = title,
@@ -445,7 +580,8 @@ class StalkerPortalRepository(
 
         internal fun parseAllChannels(
             jsonBody: String,
-            categoriesById: Map<String, Category>
+            categoriesById: Map<String, Category>,
+            portalBaseUrl: String? = null
         ): StalkerCatalogResult {
             val channels = ArrayList<LiveChannel>(256)
             val usedCategories = LinkedHashMap<String, Category>()
@@ -463,15 +599,19 @@ class StalkerPortalRepository(
                 for (i in 0 until dataArray.length()) {
                     if (channels.size >= MAX_CHANNELS) break
                     val obj = dataArray.optJSONObject(i) ?: continue
-                    val rawId = obj.optString("id").trim()
+                    val rawId = obj.opt("id")?.toString()?.trim()
+                        ?.takeIf { it.isNotEmpty() && it != "null" }
+                        ?: obj.opt("ch_id")?.toString()?.trim()
+                            ?.takeIf { it.isNotEmpty() && it != "null" }
+                        ?: continue
                     val name = obj.optString("name").trim()
-                    val cmd = obj.optString("cmd").trim()
-                    if (rawId.isEmpty() || name.isEmpty() || cmd.isEmpty()) continue
+                    val cmd = extractChannelCmd(obj) ?: continue
+                    if (name.isEmpty()) continue
 
                     val streamId = "$ID_PREFIX$rawId"
                     if (!seenIds.add(streamId)) continue
 
-                    val genreId = obj.optString("tv_genre_id").trim()
+                    val genreId = obj.opt("tv_genre_id")?.toString()?.trim().orEmpty()
                     val category = categoriesById[genreId] ?: Category(
                         id = "${CATEGORY_PREFIX}general",
                         name = "Live TV",
@@ -479,11 +619,12 @@ class StalkerPortalRepository(
                     )
                     usedCategories.putIfAbsent(category.id, category)
 
-                    val num = obj.optString("number").trim().toIntOrNull()?.takeIf { it > 0 } ?: (i + 1)
-                    val logo = XtreamUrlBuilder.sanitizeArtworkUrl(obj.optString("logo").trim())
+                    val num = obj.opt("number")?.toString()?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: (i + 1)
+                    val rawLogo = obj.optString("logo").trim()
+                    val logo = resolveLogoUrl(rawLogo, portalBaseUrl)
                     val epgId = obj.optString("xmltv_id").trim().takeIf { it.isNotEmpty() && it != "null" }
-                    val archive = obj.optString("enable_tv_archive").let { it == "1" || it.equals("true", true) }
-                    val archiveDays = obj.optInt("tv_archive_duration", 0).coerceAtLeast(0)
+                    val archive = obj.opt("enable_tv_archive")?.toString()?.let { it == "1" || it.equals("true", true) } ?: false
+                    val archiveDays = obj.opt("tv_archive_duration")?.toString()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
                     val storedSource = "$CMD_PREFIX$cmd"
                     channels.add(
@@ -508,12 +649,40 @@ class StalkerPortalRepository(
             )
         }
 
+        private fun extractChannelCmd(obj: JSONObject): String? {
+            val directCmd = obj.optString("cmd").trim()
+            if (directCmd.isNotEmpty() && directCmd != "null") return directCmd
+            val cmds = obj.optJSONArray("cmds") ?: return null
+            for (j in 0 until cmds.length()) {
+                val entry = cmds.optJSONObject(j) ?: continue
+                val url = entry.optString("url").trim()
+                if (url.isNotEmpty() && url != "null") return url
+            }
+            return null
+        }
+
+        private fun resolveLogoUrl(rawLogo: String, portalBaseUrl: String?): String? {
+            if (rawLogo.isEmpty() || rawLogo == "null") return null
+            XtreamUrlBuilder.sanitizeArtworkUrl(rawLogo)?.let { return it }
+            if (rawLogo.startsWith("/") && !portalBaseUrl.isNullOrBlank()) {
+                val origin = runCatching {
+                    val uri = URI(portalBaseUrl)
+                    val portPart = if (uri.port != -1) ":${uri.port}" else ""
+                    "${uri.scheme}://${uri.host}$portPart"
+                }.getOrNull() ?: return null
+                return XtreamUrlBuilder.sanitizeArtworkUrl("$origin$rawLogo")
+            }
+            return null
+        }
+
         internal fun parseCreateLinkUrl(jsonBody: String): String? = runCatching {
             val root = JSONObject(jsonBody)
             val rawCmd = root.optJSONObject("js")?.optString("cmd").orEmpty().trim()
             if (rawCmd.isEmpty()) return@runCatching null
             val cleaned = rawCmd
                 .removePrefix("ffmpeg ")
+                .removePrefix("ffrt3 ")
+                .removePrefix("ffrt2 ")
                 .removePrefix("ffrt ")
                 .removePrefix("auto ")
                 .trim()

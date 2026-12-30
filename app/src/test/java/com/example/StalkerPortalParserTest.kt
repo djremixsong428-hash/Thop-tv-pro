@@ -86,4 +86,56 @@ class StalkerPortalParserTest {
             )
         )
     }
+
+    @Test
+    fun handlesWrappedGenresCmdsArrayRelativeLogosAndAuthFailure() {
+        assertTrue(StalkerPortalRepository.isAuthorizationFailure("Authorization failed."))
+        assertTrue(StalkerPortalRepository.isAuthorizationFailure("Forbidden"))
+        assertFalse(StalkerPortalRepository.isAuthorizationFailure("""{"js":{"data":[]}}"""))
+
+        val genres = StalkerPortalRepository.parseGenres(
+            """{"js":{"data":[{"id":30,"title":"Sports"}]}}"""
+        )
+        assertEquals("Sports", genres["30"]?.name)
+
+        val catalog = StalkerPortalRepository.parseAllChannels(
+            """
+            {
+              "js": {
+                "total_items": 42,
+                "data": [
+                  {
+                    "ch_id": 205,
+                    "name": "Example Sports",
+                    "number": 7,
+                    "cmds": [{"url": "ffrt http://stream.example.com/ch/205"}],
+                    "logo": "/stalker_portal/misc/logos/320/205.png",
+                    "tv_genre_id": 30
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+            genres,
+            portalBaseUrl = "https://portal.example.com/stalker_portal"
+        )
+        assertEquals(1, catalog.channels.size)
+        val ch = catalog.channels.first()
+        assertEquals("stalker_205", ch.streamId)
+        assertEquals(7, ch.num)
+        assertEquals("Sports", ch.categoryName)
+        assertEquals("https://portal.example.com/stalker_portal/misc/logos/320/205.png", ch.iconUrl)
+        assertEquals("stalker_cmd://ffrt http://stream.example.com/ch/205", ch.directSource)
+
+        assertEquals(
+            42,
+            StalkerPortalRepository.parseTotalItems("""{"js":{"total_items":"42"}}""")
+        )
+        assertEquals(
+            "https://stream.example.com/live/205.m3u8",
+            StalkerPortalRepository.parseCreateLinkUrl(
+                """{"js":{"cmd":"ffrt3 https://stream.example.com/live/205.m3u8"}}"""
+            )
+        )
+    }
 }

@@ -161,13 +161,14 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(TvObsidian)
             .statusBarsPadding()
+            .padding(top = 78.dp)
             .navigationBarsPadding()
             .windowInsetsPadding(
                 WindowInsets.navigationBars.union(WindowInsets.displayCutout)
                     .only(WindowInsetsSides.Horizontal)
             )
             .verticalScroll(scrollState)
-            .padding(top = 74.dp, start = 24.dp, end = 24.dp, bottom = 36.dp),
+            .padding(top = 8.dp, start = 24.dp, end = 24.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Text(
