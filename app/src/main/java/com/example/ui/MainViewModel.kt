@@ -32,7 +32,12 @@ import com.example.data.local.AppPreferences
 import com.example.data.remote.AuthorizedMoviesFeedRepository
 import com.example.data.remote.ImportedSerialsRepository
 import com.example.data.remote.M3uPlaylistParser
+import com.example.data.model.StalkerVodDefaults
+import com.example.data.model.StalkerVodItem
+import com.example.data.model.StalkerVodResult
+import com.example.data.model.StalkerVodUiState
 import com.example.data.remote.M3uPlaylistRepository
+import com.example.data.remote.StalkerVodRepository
 import com.example.data.remote.ZdkSerialsRepository
 import com.example.data.security.CredentialStore
 import com.example.data.repository.CatalogSection
@@ -139,7 +144,8 @@ class MainViewModel(
     private val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository? = null,
     private val importedSerialsRepository: ImportedSerialsRepository? = null,
     private val m3uPlaylistRepository: M3uPlaylistRepository? = null,
-    private val credentialStore: CredentialStore? = null
+    private val credentialStore: CredentialStore? = null,
+    private val stalkerVodRepository: StalkerVodRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TvAppUiState())
@@ -150,6 +156,9 @@ class MainViewModel(
 
     private val _authorizedMoviesUiState = MutableStateFlow(AuthorizedMoviesUiState())
     val authorizedMoviesUiState: StateFlow<AuthorizedMoviesUiState> = _authorizedMoviesUiState.asStateFlow()
+
+    private val _stalkerVodUiState = MutableStateFlow(StalkerVodUiState())
+    val stalkerVodUiState: StateFlow<StalkerVodUiState> = _stalkerVodUiState.asStateFlow()
 
     val favorites: StateFlow<List<LibraryItem>> = repository.favorites.stateIn(
         scope = viewModelScope,
@@ -245,6 +254,192 @@ class MainViewModel(
         initAutoUpdateCheck()
         observeImportedSerials()
         initM3uPlaylist()
+        initStalkerVodConfig()
+    }
+
+    private fun initStalkerVodConfig() {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { credentialStore?.getStalkerVodConfig() }
+            if (saved != null) {
+                val (url, mac) = saved
+                val parsedPage = StalkerVodRepository.parseEndpointUrl(url)?.page ?: 351
+                _stalkerVodUiState.update {
+                    it.copy(
+                        endpointUrl = url.ifBlank { StalkerVodDefaults.DEFAULT_ENDPOINT_URL },
+                        macAddress = mac,
+                        currentPage = parsedPage
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateStalkerVodUrl(url: String) {
+        val parsedPage = StalkerVodRepository.parseEndpointUrl(url)?.page
+        _stalkerVodUiState.update {
+            it.copy(
+                endpointUrl = url,
+                currentPage = parsedPage ?: it.currentPage,
+                errorMessage = null,
+                isAuthError = false
+            )
+        }
+    }
+
+    fun updateStalkerVodMac(mac: String) {
+        _stalkerVodUiState.update {
+            it.copy(
+                macAddress = mac,
+                errorMessage = null,
+                isAuthError = false
+            )
+        }
+    }
+
+    fun connectStalkerVod() {
+        val state = _stalkerVodUiState.value
+        val parsed = StalkerVodRepository.parseEndpointUrl(state.endpointUrl)
+        loadStalkerVodPage(parsed?.page ?: state.currentPage, forceNewHandshake = true)
+    }
+
+    fun loadStalkerVodPage(page: Int, forceNewHandshake: Boolean = false) {
+        val repo = stalkerVodRepository ?: return
+        val current = _stalkerVodUiState.value
+        val targetPage = page.coerceAtLeast(1)
+
+        if (StalkerVodRepository.parseEndpointUrl(current.endpointUrl) == null) {
+            _stalkerVodUiState.update {
+                it.copy(
+                    isLoading = false,
+                    isAuthError = false,
+                    errorMessage = "Enter a valid http:// or https:// Stalker Portal URL."
+                )
+            }
+            return
+        }
+
+        val normalizedMac = StalkerVodRepository.normalizeMac(current.macAddress)
+        if (normalizedMac == null) {
+            _stalkerVodUiState.update {
+                it.copy(
+                    isLoading = false,
+                    isAuthError = true,
+                    errorMessage = "Enter your registered MAC address (format: 00:1A:79:XX:XX:XX) to authenticate with the portal."
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _stalkerVodUiState.update {
+                it.copy(
+                    macAddress = normalizedMac,
+                    isLoading = true,
+                    errorMessage = null,
+                    isAuthError = false,
+                    statusMessage = null
+                )
+            }
+
+            withContext(Dispatchers.IO) {
+                credentialStore?.saveStalkerVodConfig(current.endpointUrl.trim(), normalizedMac)
+            }
+
+            val result = repo.fetchVodPage(
+                rawEndpointUrl = current.endpointUrl,
+                rawMacAddress = normalizedMac,
+                existingToken = if (forceNewHandshake) "" else current.token,
+                pageOverride = targetPage
+            )
+
+            when (result) {
+                is StalkerVodResult.Success -> {
+                    _stalkerVodUiState.update {
+                        it.copy(
+                            token = result.token,
+                            isConnected = true,
+                            isLoading = false,
+                            items = result.items,
+                            totalItems = result.totalItems,
+                            currentPage = result.page,
+                            maxPageItems = result.maxPageItems,
+                            errorMessage = null,
+                            isAuthError = false,
+                            statusMessage = "Loaded ${result.items.size} items from page ${result.page}."
+                        )
+                    }
+                }
+                is StalkerVodResult.AuthError -> {
+                    _stalkerVodUiState.update {
+                        it.copy(
+                            token = "",
+                            isConnected = false,
+                            isLoading = false,
+                            errorMessage = result.message,
+                            isAuthError = true,
+                            statusMessage = null
+                        )
+                    }
+                }
+                is StalkerVodResult.NetworkError -> {
+                    _stalkerVodUiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = result.message,
+                            isAuthError = false,
+                            statusMessage = null
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun playStalkerVodItem(item: StalkerVodItem) {
+        val repo = stalkerVodRepository ?: return
+        val current = _stalkerVodUiState.value
+        viewModelScope.launch {
+            _stalkerVodUiState.update { it.copy(isResolvingPlayback = true, errorMessage = null) }
+            val result = repo.resolveStreamUrl(
+                rawEndpointUrl = current.endpointUrl,
+                rawMacAddress = current.macAddress,
+                token = current.token,
+                cmd = item.cmd
+            )
+            result.onSuccess { streamUrl ->
+                val playable = PlayableMedia(
+                    id = "stalker_${item.id}",
+                    title = item.title,
+                    subtitle = listOfNotNull(
+                        item.year.takeIf { it.isNotBlank() && it != "0" },
+                        "Portal VOD"
+                    ).joinToString(" • "),
+                    streamUrl = streamUrl,
+                    artworkUrl = item.posterUrl,
+                    contentType = if (item.isSeries) ContentType.SERIES else ContentType.MOVIE,
+                    isLive = false,
+                    containerExtension = "mp4",
+                    directSource = streamUrl,
+                    httpUserAgent = StalkerVodRepository.DEFAULT_USER_AGENT
+                )
+                _stalkerVodUiState.update { it.copy(isResolvingPlayback = false) }
+                _uiState.update { it.copy(activePlayback = playable) }
+            }.onFailure { err ->
+                _stalkerVodUiState.update {
+                    it.copy(
+                        isResolvingPlayback = false,
+                        errorMessage = err.message ?: "Failed to resolve stream link."
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearStalkerVodConfig() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { credentialStore?.clearStalkerVodConfig() }
+            _stalkerVodUiState.value = StalkerVodUiState()
+        }
     }
 
     private fun initM3uPlaylist() {
@@ -2424,7 +2619,8 @@ class MainViewModel(
         private val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository? = null,
         private val importedSerialsRepository: ImportedSerialsRepository? = null,
         private val m3uPlaylistRepository: M3uPlaylistRepository? = null,
-        private val credentialStore: CredentialStore? = null
+        private val credentialStore: CredentialStore? = null,
+        private val stalkerVodRepository: StalkerVodRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2436,7 +2632,8 @@ class MainViewModel(
                 authorizedMoviesFeedRepository,
                 importedSerialsRepository,
                 m3uPlaylistRepository,
-                credentialStore
+                credentialStore,
+                stalkerVodRepository
             ) as T
         }
     }

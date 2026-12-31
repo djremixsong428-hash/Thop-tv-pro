@@ -157,7 +157,7 @@ fun GuestHomeScreen(
                     )
 
                     Text(
-                        text = "Live TV, Movies, and TV Serials have been removed. Use Favorites, Search, or Settings below.",
+                        text = "Open Portal VOD to connect your Stalker endpoint with a registered MAC address, or use Favorites, Search, and Settings.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = TvTextSecondary,
                         textAlign = TextAlign.Center,
@@ -171,7 +171,7 @@ fun GuestHomeScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        val favoritesModifier = Modifier
+                        val firstModifier = Modifier
                             .let { m -> if (firstContentFocusRequester != null) m.focusRequester(firstContentFocusRequester) else m }
                             .let { m ->
                                 if (topNavFocusRequester != null) {
@@ -180,11 +180,17 @@ fun GuestHomeScreen(
                             }
 
                         TvActionButton(
+                            label = stringResource(R.string.nav_portal_vod),
+                            icon = Icons.Filled.Tv,
+                            isPrimary = true,
+                            onClick = { onSelectTab(TopNavTab.STALKER_VOD) },
+                            modifier = firstModifier,
+                            testTag = "home_portal_vod_button"
+                        )
+                        TvActionButton(
                             label = stringResource(R.string.nav_favorites),
                             icon = Icons.Filled.Favorite,
-                            isPrimary = true,
                             onClick = { onSelectTab(TopNavTab.FAVORITES) },
-                            modifier = favoritesModifier,
                             testTag = "home_favorites_button"
                         )
                         TvActionButton(

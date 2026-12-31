@@ -86,6 +86,7 @@ private data class PrimaryNavItem(
 
 private val PrimaryNavItems = listOf(
     PrimaryNavItem(TopNavTab.FOR_YOU, R.string.nav_home_short),
+    PrimaryNavItem(TopNavTab.STALKER_VOD, R.string.nav_portal_vod),
     PrimaryNavItem(TopNavTab.FAVORITES, R.string.nav_favorites)
 )
 

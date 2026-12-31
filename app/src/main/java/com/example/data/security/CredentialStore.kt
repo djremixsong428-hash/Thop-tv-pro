@@ -56,6 +56,34 @@ class CredentialStore(context: Context) {
         runCatching { prefs.edit().clear().apply() }
     }
 
+    fun saveStalkerVodConfig(endpointUrl: String, macAddress: String) {
+        runCatching {
+            val encUrl = encrypt(endpointUrl.trim())
+            val encMac = encrypt(macAddress.trim())
+            prefs.edit()
+                .putString(KEY_STALKER_VOD_URL, encUrl)
+                .putString(KEY_STALKER_VOD_MAC, encMac)
+                .apply()
+        }
+    }
+
+    fun getStalkerVodConfig(): Pair<String, String>? = runCatching {
+        val urlEnc = prefs.getString(KEY_STALKER_VOD_URL, null) ?: return null
+        val macEnc = prefs.getString(KEY_STALKER_VOD_MAC, null) ?: return null
+        val url = decrypt(urlEnc) ?: return null
+        val mac = decrypt(macEnc) ?: return null
+        url to mac
+    }.getOrNull()
+
+    fun clearStalkerVodConfig() {
+        runCatching {
+            prefs.edit()
+                .remove(KEY_STALKER_VOD_URL)
+                .remove(KEY_STALKER_VOD_MAC)
+                .apply()
+        }
+    }
+
     @Volatile
     private var cachedSecretKey: SecretKey? = null
 
@@ -118,5 +146,7 @@ class CredentialStore(context: Context) {
         const val KEY_SERVER_URL = "srv_enc"
         const val KEY_USERNAME = "usr_enc"
         const val KEY_PASSWORD = "pwd_enc"
+        const val KEY_STALKER_VOD_URL = "stalker_vod_url_enc"
+        const val KEY_STALKER_VOD_MAC = "stalker_vod_mac_enc"
     }
 }

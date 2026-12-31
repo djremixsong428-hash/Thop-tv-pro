@@ -20,6 +20,17 @@
     <string name="nav_tv_serials">TV Serials</string>
     <string name="nav_zdk_serials">ZDK Serials</string>
     <string name="nav_catch_up_short">Catch Up</string>
+    <string name="nav_portal_vod">Portal VOD</string>
+    <string name="stalker_vod_title">Portal VOD</string>
+    <string name="stalker_vod_card_title">Stalker Portal Endpoint</string>
+    <string name="stalker_vod_connected_badge">Connected</string>
+    <string name="stalker_vod_desc">Connect your Stalker/Ministra VOD endpoint using your registered MAC address. Authentication is always verified directly with the portal server.</string>
+    <string name="stalker_vod_url_label">Portal / VOD API URL</string>
+    <string name="stalker_vod_mac_label">Registered MAC Address</string>
+    <string name="stalker_vod_connect_button">Connect &amp; Load VOD</string>
+    <string name="stalker_vod_connecting">Connecting…</string>
+    <string name="stalker_vod_retry_button">Retry Connection</string>
+    <string name="stalker_vod_clear_button">Clear</string>
     <string name="live_quick_hint">Switch to LiveTV in One click</string>
 
     <!-- Login -->

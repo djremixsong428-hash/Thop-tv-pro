@@ -84,6 +84,7 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SeriesDetailsOverlay
 import com.example.ui.screens.SeriesScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.StalkerVodScreen
 import com.example.ui.screens.AuthorizedMovieDetailOverlay
 import com.example.ui.screens.TvSerialsScreen
 import com.example.ui.theme.MyAndroidTvTheme
@@ -119,7 +120,8 @@ class MainActivity : ComponentActivity() {
                             authorizedMoviesFeedRepository = appContainer.authorizedMoviesFeedRepository,
                             importedSerialsRepository = appContainer.importedSerialsRepository,
                             m3uPlaylistRepository = appContainer.m3uPlaylistRepository,
-                            credentialStore = appContainer.credentialStore
+                            credentialStore = appContainer.credentialStore,
+                            stalkerVodRepository = appContainer.stalkerVodRepository
                         )
                     )
                     LaunchedEffect(openUpdateDialogRequested) {
@@ -168,6 +170,7 @@ private fun MyAndroidTvApp(
     val preferredPlayerId by viewModel.preferredPlayerId.collectAsStateWithLifecycle()
     val zdkUiState by viewModel.zdkUiState.collectAsStateWithLifecycle()
     val authorizedMoviesUiState by viewModel.authorizedMoviesUiState.collectAsStateWithLifecycle()
+    val stalkerVodUiState by viewModel.stalkerVodUiState.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppInForeground by remember { mutableStateOf(true) }
@@ -310,6 +313,21 @@ private fun MyAndroidTvApp(
                                 categoryId = item.categoryId
                             )
                         }
+                    )
+                }
+
+                uiState.selectedTab == TopNavTab.STALKER_VOD -> {
+                    StalkerVodScreen(
+                        uiState = stalkerVodUiState,
+                        onEndpointUrlChange = viewModel::updateStalkerVodUrl,
+                        onMacAddressChange = viewModel::updateStalkerVodMac,
+                        onConnect = viewModel::connectStalkerVod,
+                        onRetry = viewModel::connectStalkerVod,
+                        onClear = viewModel::clearStalkerVodConfig,
+                        onLoadPage = { page -> viewModel.loadStalkerVodPage(page) },
+                        onPlayItem = viewModel::playStalkerVodItem,
+                        firstContentFocusRequester = contentFocusRequester,
+                        topNavFocusRequester = topNavFocusRequester
                     )
                 }
 

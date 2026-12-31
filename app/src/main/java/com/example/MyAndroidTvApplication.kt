@@ -169,6 +169,10 @@ class AppContainer(application: Application) {
         com.example.data.remote.M3uPlaylistRepository(appContext, okHttpClient)
     }
 
+    val stalkerVodRepository: com.example.data.remote.StalkerVodRepository by lazy {
+        com.example.data.remote.StalkerVodRepository(okHttpClient)
+    }
+
     private val catalogCache: LocalCatalogCache by lazy { LocalCatalogCache(appContext) }
     private val database: AppDatabase by lazy {
         Room.databaseBuilder(
