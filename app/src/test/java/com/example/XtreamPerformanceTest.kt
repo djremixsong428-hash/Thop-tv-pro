@@ -110,24 +110,9 @@ class XtreamPerformanceTest {
     }
 
     @Test
-    fun `built in tmkoc 24x7 channel merges deduplicated and preserves tokenized m3u8 url`() {
-        val channel = com.example.data.local.BuiltInChannels.liveChannels.single()
-        assertEquals("Taarak Mehta Ka Ooltah Chashmah 24×7", channel.name)
-        assertEquals("Entertainment / Comedy", channel.categoryName)
-        assertTrue(HindiMarathiFilter.isHindi(channel.name, channel.categoryName))
-        assertTrue(HindiMarathiFilter.isTmkoc(channel.name, channel.categoryName))
-
-        val mergedOnce = com.example.data.local.BuiltInChannels.mergeWith(emptyList())
-        val mergedTwice = com.example.data.local.BuiltInChannels.mergeWith(mergedOnce)
-        assertEquals(1, mergedTwice.size)
-        assertEquals(channel.streamId, mergedTwice.first().streamId)
-
-        val fallbacks = com.example.data.remote.XtreamUrlBuilder.buildFallbackStreamUrls(
-            primaryUrl = channel.directSource!!,
-            isLive = true,
-            directSource = channel.directSource
-        )
-        assertEquals(listOf(channel.directSource), fallbacks)
+    fun `built in live channels are empty after removal`() {
+        assertTrue(com.example.data.local.BuiltInChannels.liveChannels.isEmpty())
+        assertTrue(com.example.data.local.BuiltInChannels.mergeWith(emptyList()).isEmpty())
     }
 
     @Test

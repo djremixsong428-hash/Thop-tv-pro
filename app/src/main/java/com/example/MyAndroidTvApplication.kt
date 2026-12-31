@@ -169,13 +169,6 @@ class AppContainer(application: Application) {
         com.example.data.remote.M3uPlaylistRepository(appContext, okHttpClient)
     }
 
-    @Volatile
-    private var stalkerRepoInitialized = false
-    val stalkerPortalRepository: com.example.data.remote.StalkerPortalRepository by lazy {
-        stalkerRepoInitialized = true
-        com.example.data.remote.StalkerPortalRepository(appContext, okHttpClient)
-    }
-
     private val catalogCache: LocalCatalogCache by lazy { LocalCatalogCache(appContext) }
     private val database: AppDatabase by lazy {
         Room.databaseBuilder(
@@ -214,9 +207,6 @@ class AppContainer(application: Application) {
         }
         if (m3uRepoInitialized) {
             runCatching { m3uPlaylistRepository.trimMemoryCache() }
-        }
-        if (stalkerRepoInitialized) {
-            runCatching { stalkerPortalRepository.trimMemoryCache() }
         }
         if (!networkInitialized) return
         // evictAll() closes SSL sockets synchronously; must run off the main thread to avoid NetworkOnMainThreadException.

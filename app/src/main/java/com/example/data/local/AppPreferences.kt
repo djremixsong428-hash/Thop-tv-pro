@@ -176,7 +176,7 @@ class AppPreferences(private val context: Context) {
         const val SYNC_INTERVAL_TWICE_DAILY_HOURS = 12
         const val SYNC_INTERVAL_ONCE_DAILY_HOURS = 24
         const val DEFAULT_SYNC_INTERVAL_HOURS = SYNC_INTERVAL_TWICE_DAILY_HOURS
-        const val DEFAULT_M3U_PLAYLIST_URL = "https://nexagentv.online/qpnndvkg.m3u"
+        const val DEFAULT_M3U_PLAYLIST_URL = ""
 
         fun normalizeSyncIntervalHours(hours: Int): Int {
             return if (hours >= SYNC_INTERVAL_ONCE_DAILY_HOURS) {

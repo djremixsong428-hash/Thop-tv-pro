@@ -29,12 +29,10 @@ import com.example.data.model.ZdkEpisode
 import com.example.data.model.ZdkSerial
 import com.example.data.model.ZdkSerialsUiState
 import com.example.data.local.AppPreferences
-import com.example.data.model.StalkerConfig
 import com.example.data.remote.AuthorizedMoviesFeedRepository
 import com.example.data.remote.ImportedSerialsRepository
 import com.example.data.remote.M3uPlaylistParser
 import com.example.data.remote.M3uPlaylistRepository
-import com.example.data.remote.StalkerPortalRepository
 import com.example.data.remote.ZdkSerialsRepository
 import com.example.data.security.CredentialStore
 import com.example.data.repository.CatalogSection
@@ -130,13 +128,7 @@ data class TvAppUiState(
     val m3uCategories: List<Category> = emptyList(),
     val m3uEpgUrl: String? = null,
     val isLoadingM3u: Boolean = false,
-    val m3uErrorMessage: String? = null,
-    val stalkerPortalUrl: String = "",
-    val stalkerMacAddress: String = "",
-    val stalkerChannels: List<LiveChannel> = emptyList(),
-    val stalkerCategories: List<Category> = emptyList(),
-    val isLoadingStalker: Boolean = false,
-    val stalkerErrorMessage: String? = null
+    val m3uErrorMessage: String? = null
 )
 
 class MainViewModel(
@@ -147,7 +139,6 @@ class MainViewModel(
     private val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository? = null,
     private val importedSerialsRepository: ImportedSerialsRepository? = null,
     private val m3uPlaylistRepository: M3uPlaylistRepository? = null,
-    private val stalkerPortalRepository: StalkerPortalRepository? = null,
     private val credentialStore: CredentialStore? = null
 ) : ViewModel() {
 
@@ -239,11 +230,9 @@ class MainViewModel(
     }
 
     private var activeCredentials: XtreamCredentials? = null
-    private var activeStalkerConfig: StalkerConfig? = null
     private var authJob: Job? = null
     private var catalogJob: Job? = null
     private var m3uLoadJob: Job? = null
-    private var stalkerLoadJob: Job? = null
     private val sectionJobs: MutableMap<CatalogSection, Job> = mutableMapOf()
     private val loadedSections: MutableSet<CatalogSection> = mutableSetOf()
     private var updateLoopJob: Job? = null
@@ -256,168 +245,19 @@ class MainViewModel(
         initAutoUpdateCheck()
         observeImportedSerials()
         initM3uPlaylist()
-        initStalkerPortal()
-    }
-
-    private fun stalkerConfigFromSecrets(): StalkerConfig? {
-        val rawUrl = BuildConfig.STALKER_PORTAL_URL.trim()
-        val rawMac = BuildConfig.STALKER_MAC_ADDRESS.trim()
-        if (rawUrl.isEmpty() || rawMac.isEmpty()) return null
-        if (rawUrl == "MY_STALKER_PORTAL_URL" || rawMac == "MY_STALKER_MAC_ADDRESS") {
-            return null
-        }
-        val normalizedUrl = StalkerPortalRepository.normalizePortalUrl(rawUrl) ?: return null
-        val normalizedMac = StalkerPortalRepository.normalizeMacAddress(rawMac) ?: return null
-        return StalkerConfig(portalUrl = normalizedUrl, macAddress = normalizedMac)
-    }
-
-    private fun initStalkerPortal() {
-        val repo = stalkerPortalRepository ?: return
-        viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) { credentialStore?.getStalkerConfig() }
-                ?: stalkerConfigFromSecrets()
-                ?: return@launch
-            activeStalkerConfig = saved
-            _uiState.update {
-                it.copy(
-                    stalkerPortalUrl = saved.portalUrl,
-                    stalkerMacAddress = saved.macAddress
-                )
-            }
-            val cached = repo.loadCached(saved)
-            if (cached != null) {
-                _uiState.update {
-                    it.copy(
-                        stalkerChannels = cached.channels,
-                        stalkerCategories = cached.categories,
-                        stalkerErrorMessage = null
-                    )
-                }
-            }
-            delay(800L)
-            refreshStalkerInternal(saved, forceRefresh = false, showLoading = cached == null)
-        }
-    }
-
-    fun connectStalkerPortal(rawPortalUrl: String, rawMacAddress: String) {
-        val normalizedUrl = StalkerPortalRepository.validatePortalUrl(rawPortalUrl)
-            .getOrElse { err ->
-                _uiState.update {
-                    it.copy(stalkerErrorMessage = err.message ?: "Enter a valid http:// or https:// Stalker Portal URL.")
-                }
-                return
-            }
-        val normalizedMac = StalkerPortalRepository.validateMacAddress(rawMacAddress)
-            .getOrElse { err ->
-                _uiState.update {
-                    it.copy(stalkerErrorMessage = err.message ?: "Enter a valid MAC address (format AA:BB:CC:DD:EE:FF).")
-                }
-                return
-            }
-        val config = StalkerConfig(portalUrl = normalizedUrl, macAddress = normalizedMac)
-        activeStalkerConfig = config
-        _uiState.update {
-            it.copy(
-                stalkerPortalUrl = normalizedUrl,
-                stalkerMacAddress = normalizedMac,
-                stalkerErrorMessage = null
-            )
-        }
-        refreshStalkerInternal(config, forceRefresh = true, showLoading = true, persistOnSuccess = true)
-    }
-
-    fun refreshStalkerPortal() {
-        val config = activeStalkerConfig ?: return
-        refreshStalkerInternal(config, forceRefresh = true, showLoading = true, persistOnSuccess = true)
-    }
-
-    private fun refreshStalkerInternal(
-        config: StalkerConfig,
-        forceRefresh: Boolean,
-        showLoading: Boolean,
-        persistOnSuccess: Boolean = false
-    ) {
-        val repo = stalkerPortalRepository ?: return
-        stalkerLoadJob?.cancel()
-        stalkerLoadJob = viewModelScope.launch {
-            if (showLoading) {
-                _uiState.update { it.copy(isLoadingStalker = true, stalkerErrorMessage = null) }
-            }
-            repo.connectAndLoadCatalog(config, forceRefresh = forceRefresh)
-                .onSuccess { catalog ->
-                    if (persistOnSuccess) {
-                        withContext(Dispatchers.IO) { credentialStore?.saveStalkerConfig(config) }
-                    }
-                    _uiState.update {
-                        it.copy(
-                            stalkerPortalUrl = config.portalUrl,
-                            stalkerMacAddress = config.macAddress,
-                            stalkerChannels = catalog.channels,
-                            stalkerCategories = catalog.categories,
-                            isLoadingStalker = false,
-                            stalkerErrorMessage = null,
-                            statusBannerMessage = if (showLoading) {
-                                "Loaded ${catalog.channels.size} live channels from Stalker Portal."
-                            } else {
-                                it.statusBannerMessage
-                            }
-                        )
-                    }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isLoadingStalker = false,
-                            stalkerErrorMessage = err.message ?: "Unable to connect to Stalker Portal."
-                        )
-                    }
-                }
-        }
-    }
-
-    fun clearStalkerPortal() {
-        stalkerLoadJob?.cancel()
-        activeStalkerConfig = null
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { credentialStore?.clearStalkerConfig() }
-            stalkerPortalRepository?.clear()
-            _uiState.update {
-                it.copy(
-                    stalkerPortalUrl = "",
-                    stalkerMacAddress = "",
-                    stalkerChannels = emptyList(),
-                    stalkerCategories = emptyList(),
-                    isLoadingStalker = false,
-                    stalkerErrorMessage = null,
-                    statusBannerMessage = "Stalker Portal disconnected."
-                )
-            }
-        }
     }
 
     private fun initM3uPlaylist() {
-        val m3uRepo = m3uPlaylistRepository ?: return
-        viewModelScope.launch {
-            val savedUrl = withContext(Dispatchers.IO) {
-                appPreferences?.m3uPlaylistUrl?.first() ?: AppPreferences.DEFAULT_M3U_PLAYLIST_URL
-            }
-            _uiState.update { it.copy(m3uPlaylistUrl = savedUrl) }
-            if (savedUrl.isBlank()) return@launch
-
-            val cached = m3uRepo.loadCached(savedUrl)
-            if (cached != null) {
-                _uiState.update {
-                    it.copy(
-                        m3uChannels = cached.channels,
-                        m3uCategories = cached.categories,
-                        m3uEpgUrl = cached.epgUrl,
-                        m3uErrorMessage = null
-                    )
-                }
-            }
-            // Refresh asynchronously after initial frame so startup remains instant
-            delay(600L)
-            refreshM3uPlaylistInternal(url = savedUrl, forceRefresh = false, showLoading = cached == null)
+        // Live TV playlists have been removed from the active app.
+        _uiState.update {
+            it.copy(
+                m3uPlaylistUrl = "",
+                m3uChannels = emptyList(),
+                m3uCategories = emptyList(),
+                m3uEpgUrl = null,
+                m3uErrorMessage = null,
+                isLoadingM3u = false
+            )
         }
     }
 
@@ -957,16 +797,7 @@ class MainViewModel(
         }
     }
 
-    private fun starshareCredentialsFromSecrets(): XtreamCredentials? {
-        val url = BuildConfig.STARSHARE_SERVER_URL.trim()
-        val user = BuildConfig.STARSHARE_USERNAME.trim()
-        val pass = BuildConfig.STARSHARE_PASSWORD
-        if (url.isEmpty() || user.isEmpty() || pass.isEmpty()) return null
-        if (url == "MY_STARSHARE_SERVER_URL" || user == "MY_STARSHARE_USERNAME" || pass == "MY_STARSHARE_PASSWORD") {
-            return null
-        }
-        return XtreamCredentials(serverUrl = url, username = user, password = pass)
-    }
+    private fun starshareCredentialsFromSecrets(): XtreamCredentials? = null
 
     private fun restoreSession() {
         authJob?.cancel()
@@ -1438,21 +1269,7 @@ class MainViewModel(
                 seriesDetailsState = DetailUiState.Idle
             )
         }
-        ensureSectionLoadedForTab(tab)
-        if (tab == TopNavTab.CATCH_UP) {
-            val channel = _uiState.value.selectedCatchUpChannel
-                ?: currentSnapshot()?.liveChannels?.firstOrNull { it.tvArchive }
-                ?: currentSnapshot()?.liveChannels?.firstOrNull()
-            if (channel != null) {
-                loadEpgForChannel(channel)
-            }
-        }
-        if (tab == TopNavTab.ZDK_SERIALS && _zdkUiState.value.loadState is ZdkCatalogLoadState.Idle) {
-            loadZdkSerials(forceRefresh = false)
-        }
-        if (tab == TopNavTab.MOVIES && _authorizedMoviesUiState.value.loadState is AuthorizedMoviesFeedState.NotConfigured) {
-            loadAuthorizedMovies(forceRefresh = false)
-        }
+        // Live TV, Movies, and TV Serials sections have been removed; do not auto-load them.
     }
 
     private fun ensureSectionLoadedForTab(tab: TopNavTab) {
@@ -2139,36 +1956,6 @@ class MainViewModel(
 
     fun playLiveChannel(channel: LiveChannel, channelQueue: List<LiveChannel>) {
         val index = channelQueue.indexOfFirst { it.streamId == channel.streamId }.coerceAtLeast(0)
-        if (StalkerPortalRepository.isStalkerChannel(channel.streamId)) {
-            val config = activeStalkerConfig
-            val repo = stalkerPortalRepository
-            if (config == null || repo == null) {
-                _uiState.update { it.copy(statusBannerMessage = "Connect Stalker Portal in Settings first.") }
-                return
-            }
-            viewModelScope.launch {
-                repo.resolveStreamUrl(config, channel)
-                    .onSuccess { streamUrl ->
-                        val resolvedChannel = channel.copy(directSource = streamUrl)
-                        val playable = repository.buildDirectLivePlayable(resolvedChannel, index)
-                        repository.recordProgress(playable, 0L, 0L)
-                        _uiState.update {
-                            it.copy(
-                                activePlayback = playable,
-                                activeChannelQueue = channelQueue,
-                                activeEpisodeQueue = emptyList(),
-                                statusBannerMessage = null
-                            )
-                        }
-                    }
-                    .onFailure { err ->
-                        _uiState.update {
-                            it.copy(statusBannerMessage = err.message ?: "Unable to resolve Stalker stream link.")
-                        }
-                    }
-            }
-            return
-        }
         val isDirectPlayable = (
             com.example.data.local.BuiltInChannels.isBuiltIn(channel.streamId) ||
                 M3uPlaylistParser.isM3uChannel(channel.streamId)
@@ -2194,9 +1981,7 @@ class MainViewModel(
 
     fun selectLiveChannelFromPlayer(channel: LiveChannel) {
         val queue = _uiState.value.activeChannelQueue.ifEmpty {
-            com.example.data.local.BuiltInChannels.mergeWith(
-                mergeLiveChannels(_uiState.value.m3uChannels, _uiState.value.stalkerChannels)
-            )
+            com.example.data.local.BuiltInChannels.mergeWith(_uiState.value.m3uChannels)
         }
         playLiveChannel(channel, queue)
     }
@@ -2317,13 +2102,6 @@ class MainViewModel(
             val match = m3uList.firstOrNull { it.streamId == item.id } ?: return
             val baseQueue = currentSnapshot()?.liveChannels ?: com.example.data.local.BuiltInChannels.liveChannels
             playLiveChannel(match, mergeLiveChannels(baseQueue, m3uList))
-            return
-        }
-        if (item.contentType == ContentType.LIVE && StalkerPortalRepository.isStalkerChannel(item.id)) {
-            val stalkerList = _uiState.value.stalkerChannels
-            val match = stalkerList.firstOrNull { it.streamId == item.id } ?: return
-            val baseQueue = currentSnapshot()?.liveChannels ?: com.example.data.local.BuiltInChannels.liveChannels
-            playLiveChannel(match, mergeLiveChannels(baseQueue, stalkerList))
             return
         }
         val snapshot = currentSnapshot() ?: return
@@ -2646,7 +2424,6 @@ class MainViewModel(
         private val authorizedMoviesFeedRepository: AuthorizedMoviesFeedRepository? = null,
         private val importedSerialsRepository: ImportedSerialsRepository? = null,
         private val m3uPlaylistRepository: M3uPlaylistRepository? = null,
-        private val stalkerPortalRepository: StalkerPortalRepository? = null,
         private val credentialStore: CredentialStore? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -2659,7 +2436,6 @@ class MainViewModel(
                 authorizedMoviesFeedRepository,
                 importedSerialsRepository,
                 m3uPlaylistRepository,
-                stalkerPortalRepository,
                 credentialStore
             ) as T
         }

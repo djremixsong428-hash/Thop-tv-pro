@@ -43,7 +43,7 @@
     <string name="settings_auto_login_status_active">Auto-login is active using your encrypted saved credentials.</string>
     <string name="settings_auto_login_status_secrets">Auto-login is ready via build secrets (Starshare).</string>
     <string name="settings_auto_login_status_saved">Saved credentials found. Turn on Auto-Login to connect automatically.</string>
-    <string name="settings_auto_login_status_missing">Enter provider credentials once (or add STARSHARE_* GitHub Secrets) to auto-login on every launch.</string>
+    <string name="settings_auto_login_status_missing">Built-in Live TV and M3U playlists work without login.</string>
     <string name="settings_auto_login_status_off">Auto-login is paused. You can sign in manually anytime.</string>
 
     <!-- Actions & Common -->
@@ -296,15 +296,4 @@
     <string name="settings_preferred_player_desc">Choose whether Live TV opens in the built-in ExoPlayer or launches TiviMate, OTT Navigator, or Sparkle TV if installed. AuthoIPTV is desktop-only — use Copy Playlist URL.</string>
     <string name="m3u_copy_for_desktop">Copy URL (AuthoIPTV)</string>
 
-    <!-- Stalker Portal (Ministra) -->
-    <string name="stalker_settings_title">Stalker Portal (MAG)</string>
-    <string name="stalker_settings_desc">Connect your own authorized Stalker Portal (Ministra) IPTV middleware using your Portal URL and MAC address. Credentials are encrypted with Android Keystore.</string>
-    <string name="stalker_url_label">Portal URL</string>
-    <string name="stalker_url_placeholder">https://portal.example.com/stalker_portal/c/</string>
-    <string name="stalker_mac_label">MAC Address</string>
-    <string name="stalker_mac_placeholder">AA:BB:CC:DD:EE:FF</string>
-    <string name="stalker_connect_load">Connect &amp; Load</string>
-    <string name="stalker_disconnect">Disconnect</string>
-    <string name="stalker_connecting">Connecting to portal…</string>
-    <string name="stalker_retry_connection">Retry Connection</string>
 </resources>

@@ -189,30 +189,6 @@ fun GuestSerialsScreen(
                                 testTag = "guest_serials_play_tmkoc_button"
                             )
                         }
-                        if (isStarshareConfigured || hasSavedCredentials) {
-                            TvActionButton(
-                                label = if (isConnecting) {
-                                    stringResource(R.string.login_auto_logging_in)
-                                } else {
-                                    stringResource(R.string.login_auto_login_button)
-                                },
-                                icon = Icons.Filled.PlayArrow,
-                                isPrimary = false,
-                                onClick = {
-                                    if (!isConnecting) {
-                                        if (hasSavedCredentials) onAutoLoginNow() else onConnectStarshare()
-                                    }
-                                },
-                                testTag = "guest_serials_auto_login_button"
-                            )
-                        }
-                        TvActionButton(
-                            label = "Connect Provider",
-                            icon = Icons.Filled.Settings,
-                            isPrimary = false,
-                            onClick = onOpenConnect,
-                            testTag = "guest_serials_connect_button"
-                        )
                     }
 
                     if (isConnecting) {
@@ -347,11 +323,10 @@ fun GuestSerialsScreen(
                     highlightBadge = isSabTmkoc,
                     testTag = "guest_serial_box_${group.brand.id}",
                     onClick = {
-                        when {
-                            isSabTmkoc -> onPlayLive(builtInSerialChannel!!, BuiltInChannels.liveChannels)
-                            hasSavedCredentials -> onAutoLoginNow()
-                            isStarshareConfigured -> onConnectStarshare()
-                            else -> onOpenConnect()
+                        if (isSabTmkoc) {
+                            onPlayLive(builtInSerialChannel!!, BuiltInChannels.liveChannels)
+                        } else {
+                            showAddStreamDialog = true
                         }
                     }
                 )

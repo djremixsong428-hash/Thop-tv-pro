@@ -86,9 +86,6 @@ private data class PrimaryNavItem(
 
 private val PrimaryNavItems = listOf(
     PrimaryNavItem(TopNavTab.FOR_YOU, R.string.nav_home_short),
-    PrimaryNavItem(TopNavTab.DIGITAL_TV, R.string.nav_live_short),
-    PrimaryNavItem(TopNavTab.MOVIES, R.string.nav_movies),
-    PrimaryNavItem(TopNavTab.SHOWS, R.string.nav_serials_short),
     PrimaryNavItem(TopNavTab.FAVORITES, R.string.nav_favorites)
 )
 
@@ -259,15 +256,6 @@ fun TvTopNavBar(
                         color = TvTextSecondary.copy(alpha = 0.85f),
                         maxLines = 1,
                         modifier = Modifier.padding(end = 4.dp)
-                    )
-                }
-                if (showUtilityPills) {
-                    NavGlassActionPill(
-                        label = stringResource(R.string.nav_catch_up_short),
-                        selected = selectedTab == TopNavTab.CATCH_UP,
-                        testTag = "top_nav_${TopNavTab.CATCH_UP.route}",
-                        downFocusRequester = downFocusRequester,
-                        onClick = { onSelectTab(TopNavTab.CATCH_UP) }
                     )
                 }
                 NavIconCircle(

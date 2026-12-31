@@ -78,7 +78,6 @@ import com.example.ui.screens.GuestHomeScreen
 import com.example.ui.screens.GuestSerialsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LiveTvScreen
-import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MovieDetailsOverlay
 import com.example.ui.screens.MoviesScreen
 import com.example.ui.screens.SearchScreen
@@ -120,7 +119,6 @@ class MainActivity : ComponentActivity() {
                             authorizedMoviesFeedRepository = appContainer.authorizedMoviesFeedRepository,
                             importedSerialsRepository = appContainer.importedSerialsRepository,
                             m3uPlaylistRepository = appContainer.m3uPlaylistRepository,
-                            stalkerPortalRepository = appContainer.stalkerPortalRepository,
                             credentialStore = appContainer.credentialStore
                         )
                     )
@@ -293,15 +291,7 @@ private fun MyAndroidTvApp(
                                 if (copied) "Playlist URL copied for AuthoIPTV (PC/Mac)" else "No valid playlist URL to copy",
                                 android.widget.Toast.LENGTH_SHORT
                             ).show()
-                        },
-                        stalkerPortalUrl = uiState.stalkerPortalUrl,
-                        stalkerMacAddress = uiState.stalkerMacAddress,
-                        stalkerChannelCount = uiState.stalkerChannels.size,
-                        isLoadingStalker = uiState.isLoadingStalker,
-                        stalkerErrorMessage = uiState.stalkerErrorMessage,
-                        onConnectStalker = viewModel::connectStalkerPortal,
-                        onRefreshStalker = viewModel::refreshStalkerPortal,
-                        onClearStalker = viewModel::clearStalkerPortal
+                        }
                     )
                 }
 
@@ -324,165 +314,47 @@ private fun MyAndroidTvApp(
                 }
 
                 uiState.selectedTab == TopNavTab.ZDK_SERIALS -> {
-                    val tvSerialsContext = LocalContext.current
-                    TvSerialsScreen(
-                        uiState = zdkUiState,
-                        onRetry = viewModel::loadZdkSerials,
-                        onSaveApiUrl = viewModel::saveZdkApiUrlAndLoad,
-                        onSelectCategory = viewModel::selectZdkCategory,
-                        onSelectLanguage = viewModel::selectZdkLanguage,
-                        onSearchQueryChange = viewModel::updateZdkSearchQuery,
-                        onEpisodeSearchQueryChange = viewModel::updateZdkEpisodeSearchQuery,
-                        onOpenSerial = viewModel::openZdkSerial,
-                        onCloseSerial = viewModel::closeZdkSerial,
-                        onPlayEpisode = viewModel::playZdkEpisode,
-                        onImportJson = viewModel::importZdkSerialsJson,
-                        onImportJsonUri = { uri -> viewModel.importZdkSerialsFromUri(tvSerialsContext, uri) },
-                        onExportJsonUri = { uri, list -> viewModel.exportZdkSerialsToUri(tvSerialsContext, uri, list) },
-                        onDeleteImportedSerial = viewModel::deleteImportedZdkSerial,
-                        onClearImportedSerials = viewModel::clearImportedZdkSerials,
-                        onClearImportFeedback = viewModel::clearZdkImportFeedback,
-                        onOpenSerials = { viewModel.selectTab(TopNavTab.SHOWS) },
-                        firstContentFocusRequester = contentFocusRequester,
-                        topNavFocusRequester = topNavFocusRequester
-                    )
+                    Box(modifier = Modifier.fillMaxSize().padding(top = 100.dp)) {
+                        EmptyStatePanel(
+                            icon = Icons.Filled.LiveTv,
+                            title = "Content Removed",
+                            subtitle = "Live TV, Movies, and TV Serials have been removed from Thop TV.",
+                            actionLabel = "Back to Home",
+                            onAction = { viewModel.selectTab(TopNavTab.FOR_YOU) },
+                            actionFocusRequester = contentFocusRequester,
+                            upFocusRequester = topNavFocusRequester
+                        )
+                    }
                 }
 
-                // Guest mode: open straight into full login-free UI with zero forced login wall
+                // Guest mode & clean shell: all Live TV, Movies, and TV Serials removed
                 !isAuthenticated -> {
                     val guestHostContext = LocalContext.current
                     when (uiState.selectedTab) {
                         TopNavTab.FOR_YOU -> {
-                            val loadedAuthMovies = (authorizedMoviesUiState.loadState as? com.example.data.model.AuthorizedMoviesFeedState.Loaded)
-                                ?.movies
-                                .orEmpty()
                             GuestHomeScreen(
-                                isStarshareConfigured = uiState.isStarshareConfigured,
-                                hasSavedCredentials = uiState.hasSavedCredentials,
-                                isConnecting = authState is AuthUiState.Connecting,
-                                errorMessage = (authState as? AuthUiState.Guest)?.errorMessage,
+                                isStarshareConfigured = false,
+                                hasSavedCredentials = false,
+                                isConnecting = false,
+                                errorMessage = null,
                                 updateState = uiState.updateState,
                                 connectedGitHubRepo = uiState.connectedGitHubRepo,
                                 isUpdateConfigured = uiState.updateFeedUrl.isNotBlank(),
-                                authorizedMovies = loadedAuthMovies,
-                                importedSerials = zdkUiState.importedSerials,
-                                onOpenAuthorizedMovie = viewModel::openAuthorizedMovie,
-                                onOpenImportedSerial = { serial ->
-                                    viewModel.selectTab(TopNavTab.ZDK_SERIALS)
-                                    viewModel.openZdkSerial(serial)
-                                },
                                 onSelectTab = viewModel::selectTab,
-                                onPlayLive = viewModel::playLiveChannel,
-                                onConnectStarshare = viewModel::connectStarshare,
-                                onAutoLoginNow = viewModel::autoLoginNow,
-                                onOpenConnect = viewModel::openConnectOverlay,
-                                customWebsiteName = customSerialWebsiteName,
-                                customWebsiteUrl = customSerialWebsiteUrl,
-                                onSaveCustomWebsite = viewModel::saveCustomSerialWebsite,
-                                onPlayCustomStream = viewModel::playCustomSerialStream,
                                 onDownloadApk = { viewModel.downloadLatestApk(guestHostContext) },
                                 onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
                                 onOpenGitHubSettings = viewModel::openGitHubSettings,
                                 onCopyDownloadLink = viewModel::copyApkDownloadLink,
                                 onOpenDownloadLink = { url -> viewModel.openReleaseExternalUrl(url, guestHostContext) },
-                                recentHistory = recentHistory,
-                                favoriteKeys = favoriteKeys,
-                                extraLiveChannels = remember(uiState.m3uChannels, uiState.stalkerChannels) {
-                                    uiState.m3uChannels + uiState.stalkerChannels
-                                },
-                                onToggleFavorite = { ch ->
-                                    viewModel.toggleFavorite(
-                                        id = ch.streamId,
-                                        type = ContentType.LIVE,
-                                        title = ch.name,
-                                        subtitle = ch.categoryName,
-                                        imageUrl = ch.iconUrl,
-                                        containerExtension = "m3u8",
-                                        categoryId = ch.categoryId
-                                    )
-                                },
                                 firstContentFocusRequester = contentFocusRequester,
                                 topNavFocusRequester = topNavFocusRequester
                             )
                         }
-                        TopNavTab.DIGITAL_TV -> {
-                            val mergedGuestChannels = remember(uiState.m3uChannels, uiState.stalkerChannels) {
-                                com.example.data.local.BuiltInChannels.mergeWith(
-                                    uiState.m3uChannels + uiState.stalkerChannels
-                                )
-                            }
-                            val mergedGuestCategories = remember(uiState.m3uCategories, uiState.stalkerCategories) {
-                                uiState.m3uCategories + uiState.stalkerCategories
-                            }
-                            LiveTvScreen(
-                                categories = mergedGuestCategories,
-                                channels = mergedGuestChannels,
-                                selectedCategoryId = uiState.selectedLiveCategoryId,
-                                favoriteKeys = favoriteKeys,
-                                onSelectCategory = viewModel::selectLiveCategory,
-                                onPlayChannel = viewModel::playLiveChannel,
-                                onToggleFavorite = { ch ->
-                                    viewModel.toggleFavorite(
-                                        id = ch.streamId,
-                                        type = ContentType.LIVE,
-                                        title = ch.name,
-                                        subtitle = ch.categoryName,
-                                        imageUrl = ch.iconUrl,
-                                        containerExtension = "m3u8",
-                                        categoryId = ch.categoryId
-                                    )
-                                },
-                                firstContentFocusRequester = contentFocusRequester,
-                                topNavFocusRequester = topNavFocusRequester
-                            )
-                        }
-                        TopNavTab.MOVIES -> MoviesScreen(
-                            categories = emptyList(),
-                            movies = emptyList(),
-                            selectedCategoryId = uiState.selectedMovieCategoryId,
-                            favoriteKeys = favoriteKeys,
-                            onSelectCategory = viewModel::selectMovieCategory,
-                            onOpenMovie = viewModel::openMovieDetails,
-                            onToggleFavorite = {},
-                            authorizedMoviesUiState = authorizedMoviesUiState,
-                            onOpenAuthorizedMovie = viewModel::openAuthorizedMovie,
-                            onRetryAuthorizedMovies = viewModel::loadAuthorizedMovies,
-                            onSaveAuthorizedMoviesFeedUrl = viewModel::saveAuthorizedMoviesFeedUrlAndLoad,
-                            onClearAuthorizedMoviesFeedUrl = viewModel::clearAuthorizedMoviesFeedUrl,
-                            onSelectAuthorizedMovieCategory = viewModel::selectAuthorizedMovieCategory,
-                            onAuthorizedMovieSearchChange = viewModel::updateAuthorizedMovieSearchQuery,
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester
-                        )
-                        TopNavTab.SHOWS -> GuestSerialsScreen(
-                            selectedCategoryId = uiState.selectedSeriesCategoryId,
-                            isStarshareConfigured = uiState.isStarshareConfigured,
-                            hasSavedCredentials = uiState.hasSavedCredentials,
-                            isConnecting = authState is AuthUiState.Connecting,
-                            customWebsiteName = customSerialWebsiteName,
-                            customWebsiteUrl = customSerialWebsiteUrl,
-                            onSaveCustomWebsite = viewModel::saveCustomSerialWebsite,
-                            onPlayCustomStream = viewModel::playCustomSerialStream,
-                            onSelectCategory = viewModel::selectSeriesCategory,
-                            onPlayLive = viewModel::playLiveChannel,
-                            onConnectStarshare = viewModel::connectStarshare,
-                            onAutoLoginNow = viewModel::autoLoginNow,
-                            onOpenConnect = viewModel::openConnectOverlay,
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester
-                        )
                         TopNavTab.SEARCH -> {
-                            val guestSnapshot = remember(
-                                uiState.m3uChannels,
-                                uiState.m3uCategories,
-                                uiState.stalkerChannels,
-                                uiState.stalkerCategories
-                            ) {
+                            val emptySnapshot = remember {
                                 com.example.data.repository.CatalogSnapshot(
-                                    liveCategories = uiState.m3uCategories + uiState.stalkerCategories,
-                                    liveChannels = com.example.data.local.BuiltInChannels.mergeWith(
-                                        uiState.m3uChannels + uiState.stalkerChannels
-                                    ),
+                                    liveCategories = emptyList(),
+                                    liveChannels = emptyList(),
                                     movieCategories = emptyList(),
                                     movies = emptyList(),
                                     seriesCategories = emptyList(),
@@ -490,7 +362,7 @@ private fun MyAndroidTvApp(
                                 )
                             }
                             SearchScreen(
-                                snapshot = guestSnapshot,
+                                snapshot = emptySnapshot,
                                 query = uiState.searchQuery,
                                 activeFilter = uiState.searchFilter,
                                 onQueryChange = viewModel::updateSearchQuery,
@@ -505,11 +377,10 @@ private fun MyAndroidTvApp(
                         else -> Box(modifier = Modifier.fillMaxSize().padding(top = 100.dp)) {
                             EmptyStatePanel(
                                 icon = Icons.Filled.LiveTv,
-                                title = uiState.selectedTab.route.replace('_', ' ')
-                                    .replaceFirstChar { it.uppercase() },
-                                subtitle = "No login is required to use Thop TV. Built-in Live TV is available now in Digital TV; connect an optional Xtream Codes provider anytime to load additional channels, movies, and shows.",
-                                actionLabel = "Open Digital TV",
-                                onAction = { viewModel.selectTab(TopNavTab.DIGITAL_TV) },
+                                title = "Content Removed",
+                                subtitle = "Live TV, Movies, and TV Serials have been removed from Thop TV.",
+                                actionLabel = "Back to Home",
+                                onAction = { viewModel.selectTab(TopNavTab.FOR_YOU) },
                                 actionFocusRequester = contentFocusRequester,
                                 upFocusRequester = topNavFocusRequester
                             )
@@ -533,277 +404,64 @@ private fun MyAndroidTvApp(
                 }
 
                 catalogState is CatalogUiState.Ready -> {
-                    val baseSnapshot = catalogState.snapshot
-                    val snapshot = remember(
-                        baseSnapshot,
-                        uiState.m3uChannels,
-                        uiState.m3uCategories,
-                        uiState.stalkerChannels,
-                        uiState.stalkerCategories
-                    ) {
-                        val combinedExtraChannels = uiState.m3uChannels + uiState.stalkerChannels
-                        val combinedExtraCategories = uiState.m3uCategories + uiState.stalkerCategories
-                        if (combinedExtraChannels.isEmpty()) {
-                            baseSnapshot
-                        } else {
-                            val existingIds = baseSnapshot.liveChannels.mapTo(HashSet()) { it.streamId }
-                            val extraChannels = combinedExtraChannels.filter { it.streamId !in existingIds }
-                            val existingCatIds = baseSnapshot.liveCategories.mapTo(HashSet()) { it.id }
-                            val extraCategories = combinedExtraCategories.filter { it.id !in existingCatIds }
-                            baseSnapshot.copy(
-                                liveChannels = baseSnapshot.liveChannels + extraChannels,
-                                liveCategories = baseSnapshot.liveCategories + extraCategories
-                            )
-                        }
-                    }
+                    val hostContext = LocalContext.current
                     when (uiState.selectedTab) {
-                        TopNavTab.FOR_YOU -> {
-                            val homeHostContext = LocalContext.current
-                            HomeScreen(
-                                snapshot = snapshot,
-                                heroItems = uiState.heroItems,
-                                continueWatching = continueWatching,
-                                recentHistory = recentHistory,
-                                favorites = favorites,
-                                favoriteKeys = favoriteKeys,
-                                onPlayHero = viewModel::playHeroDirectly,
-                                onHeroInfo = viewModel::openHeroItem,
+                        TopNavTab.FOR_YOU -> GuestHomeScreen(
+                            isStarshareConfigured = false,
+                            hasSavedCredentials = false,
+                            isConnecting = false,
+                            errorMessage = null,
+                            updateState = uiState.updateState,
+                            connectedGitHubRepo = uiState.connectedGitHubRepo,
+                            isUpdateConfigured = uiState.updateFeedUrl.isNotBlank(),
+                            onSelectTab = viewModel::selectTab,
+                            onDownloadApk = { viewModel.downloadLatestApk(hostContext) },
+                            onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
+                            onOpenGitHubSettings = viewModel::openGitHubSettings,
+                            onCopyDownloadLink = viewModel::copyApkDownloadLink,
+                            onOpenDownloadLink = { url -> viewModel.openReleaseExternalUrl(url, hostContext) },
+                            firstContentFocusRequester = contentFocusRequester,
+                            topNavFocusRequester = topNavFocusRequester
+                        )
+
+                        TopNavTab.SEARCH -> {
+                            val emptySnapshot = remember {
+                                com.example.data.repository.CatalogSnapshot(
+                                    liveCategories = emptyList(),
+                                    liveChannels = emptyList(),
+                                    movieCategories = emptyList(),
+                                    movies = emptyList(),
+                                    seriesCategories = emptyList(),
+                                    series = emptyList()
+                                )
+                            }
+                            SearchScreen(
+                                snapshot = emptySnapshot,
+                                query = uiState.searchQuery,
+                                activeFilter = uiState.searchFilter,
+                                onQueryChange = viewModel::updateSearchQuery,
+                                onFilterChange = viewModel::updateSearchFilter,
+                                onPlayLive = viewModel::playLiveChannel,
                                 onOpenMovie = viewModel::openMovieDetails,
                                 onOpenSeries = viewModel::openSeriesDetails,
-                                onPlayLive = viewModel::playLiveChannel,
-                                onOpenLibraryItem = viewModel::openLibraryItem,
-                                onToggleFavorite = viewModel::toggleFavorite,
-                                onOpenSeriesChannel = viewModel::openSeriesChannel,
-                                onSelectTab = viewModel::selectTab,
-                                precomputedChannelGroups = uiState.serialChannelGroups,
-                                precomputedTmkocSeries = uiState.tmkocSeries,
-                                precomputedSabLiveChannels = uiState.sabLiveChannels,
                                 firstContentFocusRequester = contentFocusRequester,
-                                topNavFocusRequester = topNavFocusRequester,
-                                isScreenActive = isAppInForeground &&
-                                    uiState.activePlayback == null &&
-                                    uiState.selectedMovie == null &&
-                                    uiState.selectedSeries == null &&
-                                    !uiState.showConnectOverlay &&
-                                    !uiState.showUpdateDialog,
-                                updateState = uiState.updateState,
-                                connectedGitHubRepo = uiState.connectedGitHubRepo,
-                                isUpdateConfigured = uiState.updateFeedUrl.isNotBlank(),
-                                onDownloadApk = { viewModel.downloadLatestApk(homeHostContext) },
-                                onCheckUpdates = { viewModel.checkForAppUpdates(manual = true) },
-                                onOpenGitHubSettings = viewModel::openGitHubSettings,
-                                onCopyDownloadLink = viewModel::copyApkDownloadLink,
-                                onOpenDownloadLink = { url -> viewModel.openReleaseExternalUrl(url, homeHostContext) }
+                                topNavFocusRequester = topNavFocusRequester
                             )
                         }
 
-                        TopNavTab.DIGITAL_TV -> LiveTvScreen(
-                            categories = snapshot.liveCategories,
-                            channels = snapshot.liveChannels,
-                            selectedCategoryId = uiState.selectedLiveCategoryId,
-                            favoriteKeys = favoriteKeys,
-                            onSelectCategory = viewModel::selectLiveCategory,
-                            onPlayChannel = viewModel::playLiveChannel,
-                            onToggleFavorite = { ch ->
-                                viewModel.toggleFavorite(
-                                    id = ch.streamId,
-                                    type = ContentType.LIVE,
-                                    title = ch.name,
-                                    subtitle = ch.categoryName,
-                                    imageUrl = ch.iconUrl,
-                                    containerExtension = "m3u8",
-                                    categoryId = ch.categoryId
-                                )
-                            },
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester
-                        )
+                        TopNavTab.FAVORITES, TopNavTab.SETTINGS -> Unit
 
-                        TopNavTab.CATCH_UP -> CatchUpTvScreen(
-                            channels = snapshot.liveChannels,
-                            selectedChannel = uiState.selectedCatchUpChannel,
-                            epgState = uiState.epgState,
-                            onSelectChannel = viewModel::loadEpgForChannel,
-                            onPlayLive = viewModel::playLiveChannel,
-                            onPlayCatchUp = viewModel::playCatchUpProgram
-                        )
-
-                        TopNavTab.MOVIES -> MoviesScreen(
-                            categories = snapshot.movieCategories,
-                            movies = snapshot.movies,
-                            selectedCategoryId = uiState.selectedMovieCategoryId,
-                            favoriteKeys = favoriteKeys,
-                            onSelectCategory = viewModel::selectMovieCategory,
-                            onOpenMovie = viewModel::openMovieDetails,
-                            onToggleFavorite = { m ->
-                                viewModel.toggleFavorite(
-                                    id = m.streamId,
-                                    type = ContentType.MOVIE,
-                                    title = m.name,
-                                    subtitle = m.categoryName,
-                                    imageUrl = m.posterUrl,
-                                    containerExtension = m.containerExtension,
-                                    categoryId = m.categoryId
-                                )
-                            },
-                            isLoading = uiState.isLoadingMovies,
-                            errorMessage = uiState.sectionErrorMovies,
-                            onRetrySection = {
-                                viewModel.ensureSectionLoaded(
-                                    com.example.data.repository.CatalogSection.MOVIES,
-                                    forceRefresh = true
-                                )
-                            },
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester,
-                            authorizedMoviesUiState = authorizedMoviesUiState,
-                            onOpenAuthorizedMovie = viewModel::openAuthorizedMovie,
-                            onRetryAuthorizedMovies = viewModel::loadAuthorizedMovies,
-                            onSaveAuthorizedMoviesFeedUrl = viewModel::saveAuthorizedMoviesFeedUrlAndLoad,
-                            onClearAuthorizedMoviesFeedUrl = viewModel::clearAuthorizedMoviesFeedUrl,
-                            onSelectAuthorizedMovieCategory = viewModel::selectAuthorizedMovieCategory,
-                            onAuthorizedMovieSearchChange = viewModel::updateAuthorizedMovieSearchQuery
-                        )
-
-                        TopNavTab.SHOWS -> SeriesScreen(
-                            categories = snapshot.seriesCategories,
-                            seriesList = snapshot.series,
-                            liveChannels = snapshot.liveChannels,
-                            selectedCategoryId = uiState.selectedSeriesCategoryId,
-                            selectedChannelId = uiState.selectedSerialChannelId,
-                            favoriteKeys = favoriteKeys,
-                            onSelectCategory = viewModel::selectSeriesCategory,
-                            onSelectChannel = viewModel::selectSerialChannel,
-                            onOpenSeries = viewModel::openSeriesDetails,
-                            onToggleFavorite = { s ->
-                                viewModel.toggleFavorite(
-                                    id = s.seriesId,
-                                    type = ContentType.SERIES,
-                                    title = s.name,
-                                    subtitle = s.categoryName,
-                                    imageUrl = s.coverUrl,
-                                    containerExtension = "mp4",
-                                    categoryId = s.categoryId
-                                )
-                            },
-                            precomputedChannelGroups = uiState.serialChannelGroups,
-                            customStreamName = customSerialWebsiteName,
-                            customStreamUrl = customSerialWebsiteUrl,
-                            onSaveCustomStream = viewModel::saveCustomSerialWebsite,
-                            onPlayCustomStream = viewModel::playCustomSerialStream,
-                            isLoading = uiState.isLoadingSeries,
-                            errorMessage = uiState.sectionErrorSeries,
-                            onRetrySection = {
-                                viewModel.ensureSectionLoaded(
-                                    com.example.data.repository.CatalogSection.SERIES,
-                                    forceRefresh = true
-                                )
-                            },
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester
-                        )
-
-                        TopNavTab.KIDS -> {
-                            val kidsData by produceState(
-                                initialValue = Triple(
-                                    emptyList<com.example.data.model.LiveChannel>(),
-                                    emptyList<com.example.data.model.MovieItem>(),
-                                    emptyList<com.example.data.model.SeriesItem>()
-                                ),
-                                key1 = snapshot
-                            ) {
-                                value = withContext(Dispatchers.Default) {
-                                    viewModel.filterByKeywords(
-                                        snapshot, listOf("kid", "cartoon", "anim", "disney", "nick", "family", "junior")
-                                    )
-                                }
-                            }
-                            val (live, movies, series) = kidsData
-                            CuratedSectionScreen(
-                                title = stringResource(R.string.nav_kids),
-                                subtitle = "Family channels, animated movies, and kid-friendly series.",
-                                icon = Icons.Filled.ChildCare,
-                                liveChannels = live,
-                                movies = movies,
-                                series = series,
-                                onPlayLive = viewModel::playLiveChannel,
-                                onOpenMovie = viewModel::openMovieDetails,
-                                onOpenSeries = viewModel::openSeriesDetails
+                        else -> Box(modifier = Modifier.fillMaxSize().padding(top = 100.dp)) {
+                            EmptyStatePanel(
+                                icon = Icons.Filled.LiveTv,
+                                title = "Content Removed",
+                                subtitle = "Live TV, Movies, and TV Serials have been removed from Thop TV.",
+                                actionLabel = "Back to Home",
+                                onAction = { viewModel.selectTab(TopNavTab.FOR_YOU) },
+                                actionFocusRequester = contentFocusRequester,
+                                upFocusRequester = topNavFocusRequester
                             )
                         }
-
-                        TopNavTab.MUSIC -> {
-                            val musicData by produceState(
-                                initialValue = Triple(
-                                    emptyList<com.example.data.model.LiveChannel>(),
-                                    emptyList<com.example.data.model.MovieItem>(),
-                                    emptyList<com.example.data.model.SeriesItem>()
-                                ),
-                                key1 = snapshot
-                            ) {
-                                value = withContext(Dispatchers.Default) {
-                                    viewModel.filterByKeywords(
-                                        snapshot, listOf("music", "mtv", "concert", "song", "audio", "vh1", "hits")
-                                    )
-                                }
-                            }
-                            val (live, movies, series) = musicData
-                            CuratedSectionScreen(
-                                title = stringResource(R.string.nav_music),
-                                subtitle = "Live music channels, concerts, and soundtrack favorites.",
-                                icon = Icons.Filled.MusicNote,
-                                liveChannels = live,
-                                movies = movies,
-                                series = series,
-                                onPlayLive = viewModel::playLiveChannel,
-                                onOpenMovie = viewModel::openMovieDetails,
-                                onOpenSeries = viewModel::openSeriesDetails
-                            )
-                        }
-
-                        TopNavTab.SPORTS -> {
-                            val sportsData by produceState(
-                                initialValue = Triple(
-                                    emptyList<com.example.data.model.LiveChannel>(),
-                                    emptyList<com.example.data.model.MovieItem>(),
-                                    emptyList<com.example.data.model.SeriesItem>()
-                                ),
-                                key1 = snapshot
-                            ) {
-                                value = withContext(Dispatchers.Default) {
-                                    viewModel.filterByKeywords(
-                                        snapshot, listOf("sport", "cricket", "football", "soccer", "espn", "nba", "f1", "ufc", "tennis")
-                                    )
-                                }
-                            }
-                            val (live, movies, series) = sportsData
-                            CuratedSectionScreen(
-                                title = stringResource(R.string.nav_sports),
-                                subtitle = "Live matches, tournaments, and sports entertainment.",
-                                icon = Icons.Filled.SportsSoccer,
-                                liveChannels = live,
-                                movies = movies,
-                                series = series,
-                                onPlayLive = viewModel::playLiveChannel,
-                                onOpenMovie = viewModel::openMovieDetails,
-                                onOpenSeries = viewModel::openSeriesDetails
-                            )
-                        }
-
-                        TopNavTab.SEARCH -> SearchScreen(
-                            snapshot = snapshot,
-                            query = uiState.searchQuery,
-                            activeFilter = uiState.searchFilter,
-                            onQueryChange = viewModel::updateSearchQuery,
-                            onFilterChange = viewModel::updateSearchFilter,
-                            onPlayLive = viewModel::playLiveChannel,
-                            onOpenMovie = viewModel::openMovieDetails,
-                            onOpenSeries = viewModel::openSeriesDetails,
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester
-                        )
-
-                        TopNavTab.FAVORITES, TopNavTab.SETTINGS, TopNavTab.ZDK_SERIALS -> Unit
                     }
                 }
             }
@@ -891,33 +549,6 @@ private fun MyAndroidTvApp(
                         )
                     }
                 }
-            }
-
-            // Optional Xtream Connect Overlay (user-opened only, never forced on launch)
-            AnimatedVisibility(
-                visible = uiState.showConnectOverlay,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                LoginScreen(
-                    authState = authState,
-                    providerLabel = uiState.activeProviderLabel,
-                    isStarshareConfigured = uiState.isStarshareConfigured,
-                    autoLoginDefault = uiState.autoLoginEnabled,
-                    initialServerUrl = uiState.savedServerUrlHint,
-                    initialUsername = uiState.savedUsernameHint,
-                    onConnectStarshare = viewModel::connectStarshare,
-                    onConnect = { url, user, pass, autoLogin ->
-                        viewModel.connect(
-                            serverUrl = url,
-                            username = user,
-                            password = pass,
-                            providerLabel = uiState.activeProviderLabel,
-                            autoLoginOnStartup = autoLogin
-                        )
-                    },
-                    onDismiss = viewModel::closeConnectOverlay
-                )
             }
 
             // Movie Details Overlay

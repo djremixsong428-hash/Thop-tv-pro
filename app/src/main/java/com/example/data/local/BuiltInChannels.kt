@@ -19,20 +19,7 @@ object BuiltInChannels {
     private val TMKOC_24X7_ICON_URI: String =
         "android.resource://${BuildConfig.APPLICATION_ID}/drawable/img_tmkoc_24x7_logo"
 
-    val liveChannels: List<LiveChannel> = listOf(
-        LiveChannel(
-            streamId = TMKOC_24X7_ID,
-            num = 1,
-            name = TMKOC_24X7_NAME,
-            iconUrl = TMKOC_24X7_ICON_URI,
-            categoryId = TMKOC_24X7_CATEGORY_ID,
-            categoryName = TMKOC_24X7_CATEGORY_NAME,
-            epgChannelId = null,
-            tvArchive = false,
-            tvArchiveDurationDays = 0,
-            directSource = TMKOC_24X7_STREAM_URL
-        )
-    )
+    val liveChannels: List<LiveChannel> = emptyList()
 
     private val byId: Map<String, LiveChannel> = liveChannels.associateBy { it.streamId }
 
