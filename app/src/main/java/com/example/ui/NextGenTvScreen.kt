@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -8,7 +10,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,7 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,21 +48,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -141,9 +155,14 @@ fun NextGenTvScreen(
     val heroChannel = uiState.focusedChannel ?: uiState.channels.firstOrNull()
     val isHeroFav = heroChannel != null && heroChannel.id in uiState.favorites
     val watchFocusRequester = remember { FocusRequester() }
+    val settingsFocusRequester = remember { FocusRequester() }
+    var didInitialFocus by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        runCatching { watchFocusRequester.requestFocus() }
+        if (!didInitialFocus) {
+            didInitialFocus = true
+            runCatching { watchFocusRequester.requestFocus() }
+        }
     }
 
     val previewPainter = if (LocalInspectionMode.current) {
@@ -212,6 +231,7 @@ fun NextGenTvScreen(
                 onSelectCategory = onSelectCategory,
                 onOpenSearch = onOpenSearch,
                 onOpenSettings = onOpenSettings,
+                settingsFocusRequester = settingsFocusRequester,
                 onClassicTvClick = {
                     onSelectSource("DISH TV")
                     onSelectCategory("DISH TV")
@@ -365,19 +385,25 @@ private fun NextGenGlassTopBar(
     onSelectCategory: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    settingsFocusRequester: FocusRequester,
     onClassicTvClick: () -> Unit,
     onSelectSource: (String) -> Unit
 ) {
     var showSourceMenu by remember { mutableStateOf(false) }
+    val pillRowFocus = remember { FocusRequester() }
+    val classicTvFocus = remember { FocusRequester() }
+    val sourceFocus = remember { FocusRequester() }
     val glassBg = Color(0x881D222B)
     val glassBorder = Color.White.copy(alpha = 0.14f)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .zIndex(50f)
+            .focusGroup()
             .testTag("nextgen_top_bar"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Brand logo: NextGenTV
         Text(
@@ -402,64 +428,81 @@ private fun NextGenGlassTopBar(
                 }
             },
             fontSize = 21.sp,
-            maxLines = 1
+            maxLines = 1,
+            modifier = Modifier.focusProperties { canFocus = false }
         )
 
-        Spacer(modifier = Modifier.width(12.dp))
-
-        // Center frosted pill bar
-        Row(
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .clip(CircleShape)
-                .background(glassBg)
-                .border(1.dp, glassBorder, CircleShape)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        // Center frosted pill bar (LazyRow inside weighted Box so right controls never clip)
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center
         ) {
-            TopPillIcon(
-                onClick = onOpenSearch,
-                testTag = "top_nav_search",
-                contentDescription = "Search",
-                icon = Icons.Default.Search,
-                background = Color.Transparent,
-                borderColor = Color.Transparent
-            )
-
-            TopCategoryTabs.forEach { category ->
-                val isSelected = category == selectedCategory
-                Surface(
-                    onClick = { onSelectCategory(category) },
-                    modifier = Modifier.testTag("top_nav_${category.lowercase().replace(' ', '_')}"),
-                    shape = ClickableSurfaceDefaults.shape(CircleShape),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = if (isSelected) Color.White.copy(alpha = 0.28f) else Color.Transparent,
-                        focusedContainerColor = Color.White,
-                        contentColor = if (isSelected) Color.White else Color(0xFFE2E8F0),
-                        focusedContentColor = Color.Black
-                    ),
-                    border = ClickableSurfaceDefaults.border(
-                        focusedBorder = Border(
-                            border = BorderStroke(2.dp, Color(0xFF60A5FA)),
-                            shape = CircleShape
-                        )
-                    ),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f)
-                ) {
-                    Text(
-                        text = category,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1
+            LazyRow(
+                modifier = Modifier
+                    .focusRequester(pillRowFocus)
+                    .clip(CircleShape)
+                    .background(Color(0x661E2430))
+                    .border(1.dp, glassBorder, CircleShape),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                item(key = "search_icon") {
+                    TopPillIcon(
+                        onClick = onOpenSearch,
+                        testTag = "top_nav_search",
+                        contentDescription = "Search",
+                        icon = Icons.Default.Search,
+                        background = Color.Transparent,
+                        borderColor = Color.Transparent
                     )
+                }
+
+                itemsIndexed(
+                    items = TopCategoryTabs,
+                    key = { _, item -> item }
+                ) { index, category ->
+                    val isSelected = category == selectedCategory
+                    val isLastItem = index == TopCategoryTabs.lastIndex
+                    Surface(
+                        onClick = { onSelectCategory(category) },
+                        modifier = Modifier
+                            .focusProperties {
+                                if (isLastItem) {
+                                    right = if (showRightModePills) {
+                                        classicTvFocus
+                                    } else {
+                                        settingsFocusRequester
+                                    }
+                                }
+                            }
+                            .testTag("top_nav_${category.lowercase().replace(' ', '_')}"),
+                        shape = ClickableSurfaceDefaults.shape(CircleShape),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = if (isSelected) Color(0x4DFFFFFF) else Color.Transparent,
+                            focusedContainerColor = Color.White,
+                            contentColor = if (isSelected) Color.White else Color(0xFFE2E8F0),
+                            focusedContentColor = Color.Black
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            focusedBorder = Border(
+                                border = BorderStroke(2.dp, Color(0xFF60A5FA)),
+                                shape = CircleShape
+                            )
+                        ),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f)
+                    ) {
+                        Text(
+                            text = category,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.width(12.dp))
 
         // Right controls: clock + Classic TV + DISH TV ▾ + Settings
         Row(
@@ -472,7 +515,8 @@ private fun NextGenGlassTopBar(
                 fontSize = 13.sp,
                 letterSpacing = 0.4.sp,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1
+                maxLines = 1,
+                modifier = Modifier.focusProperties { canFocus = false }
             )
 
             if (showRightModePills) {
@@ -481,6 +525,12 @@ private fun NextGenGlassTopBar(
                     background = glassBg,
                     borderColor = glassBorder,
                     testTag = "top_nav_classic_tv",
+                    modifier = Modifier
+                        .focusRequester(classicTvFocus)
+                        .focusProperties {
+                            left = pillRowFocus
+                            right = sourceFocus
+                        },
                     onClick = onClassicTvClick
                 )
                 Box {
@@ -489,6 +539,12 @@ private fun NextGenGlassTopBar(
                         background = glassBg,
                         borderColor = glassBorder,
                         testTag = "top_nav_source_dropdown",
+                        modifier = Modifier
+                            .focusRequester(sourceFocus)
+                            .focusProperties {
+                                left = classicTvFocus
+                                right = settingsFocusRequester
+                            },
                         onClick = { showSourceMenu = true }
                     )
                     DropdownMenu(
@@ -515,13 +571,10 @@ private fun NextGenGlassTopBar(
                 }
             }
 
-            TopPillIcon(
-                onClick = onOpenSettings,
-                testTag = "top_nav_settings",
-                contentDescription = "Settings",
-                icon = Icons.Default.Settings,
-                background = glassBg,
-                borderColor = glassBorder
+            SettingsActionButton(
+                focusRequester = settingsFocusRequester,
+                leftFocusRequester = if (showRightModePills) sourceFocus else pillRowFocus,
+                onOpenSettings = onOpenSettings
             )
         }
     }
@@ -572,16 +625,90 @@ private fun TopPillIcon(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
+private fun SettingsActionButton(
+    focusRequester: FocusRequester,
+    leftFocusRequester: FocusRequester,
+    onOpenSettings: () -> Unit
+) {
+    val settingsInteraction = remember { MutableInteractionSource() }
+    var lastTriggerMs by remember { mutableLongStateOf(0L) }
+    val triggerSettings = {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastTriggerMs > 300L) {
+            lastTriggerMs = now
+            Log.d("NextGenTV", "Settings clicked")
+            onOpenSettings()
+        }
+    }
+
+    Surface(
+        onClick = triggerSettings,
+        interactionSource = settingsInteraction,
+        modifier = Modifier
+            .size(48.dp)
+            .focusRequester(focusRequester)
+            .focusProperties {
+                left = leftFocusRequester
+            }
+            .onPreviewKeyEvent { event ->
+                val isSelectKey = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter
+                if (isSelectKey && event.type == KeyEventType.KeyUp) {
+                    triggerSettings()
+                    true
+                } else {
+                    false
+                }
+            }
+            .clickable(
+                interactionSource = settingsInteraction,
+                indication = null,
+                role = Role.Button,
+                onClick = triggerSettings
+            )
+            .testTag("top_nav_settings"),
+        shape = ClickableSurfaceDefaults.shape(CircleShape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color(0xB31E2430),
+            focusedContainerColor = Color.White,
+            contentColor = Color.White,
+            focusedContentColor = Color.Black
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.12f),
+        border = ClickableSurfaceDefaults.border(
+            focusedBorder = Border(
+                border = BorderStroke(2.5.dp, Color(0xFF38BDF8)),
+                shape = CircleShape
+            )
+        )
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Settings,
+                contentDescription = "Settings",
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
 private fun RightGlassPill(
     text: String,
     background: Color,
     borderColor: Color,
     testTag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .testTag(testTag)
             .border(1.dp, borderColor, CircleShape),
         shape = ClickableSurfaceDefaults.shape(CircleShape),

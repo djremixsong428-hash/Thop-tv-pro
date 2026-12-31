@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +47,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,12 +62,16 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -173,10 +181,14 @@ fun TvTopNavBar(
         val horizontalMargin = if (isWideTv) 48.dp else 20.dp
         val showModePills = maxWidth >= 980.dp
         val showClock = maxWidth >= 680.dp
+        val pillRowFocus = remember { FocusRequester() }
+        val settingsFocus = remember { FocusRequester() }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .zIndex(50f)
+                .focusGroup()
                 .padding(horizontal = horizontalMargin, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -229,6 +241,7 @@ fun TvTopNavBar(
             Row(
                 modifier = Modifier
                     .weight(6f, fill = false)
+                    .focusRequester(pillRowFocus)
                     .clip(GlassCapsuleShape)
                     .background(GlassCapsuleBg)
                     .border(1.dp, GlassCapsuleBorder, GlassCapsuleShape)
@@ -246,18 +259,29 @@ fun TvTopNavBar(
                     onClick = { onSelectTab(TopNavTab.SEARCH) }
                 )
 
-                NextGenNavTabs.forEach { item ->
+                NextGenNavTabs.forEachIndexed { index, item ->
                     val isSelected = selectedTab == item.tab ||
                         (item.tab == TopNavTab.SHOWS && selectedTab == TopNavTab.ZDK_SERIALS)
+                    val isLastItem = index == NextGenNavTabs.lastIndex
                     NextGenNavPillTab(
                         label = item.label,
                         selected = isSelected,
                         testTag = "top_nav_${item.tab.route}",
-                        modifier = if (isSelected && activeTabFocusRequester != null) {
-                            Modifier.focusRequester(activeTabFocusRequester)
-                        } else {
-                            Modifier
-                        },
+                        modifier = Modifier
+                            .then(
+                                if (isSelected && activeTabFocusRequester != null) {
+                                    Modifier.focusRequester(activeTabFocusRequester)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .then(
+                                if (isLastItem && !showModePills) {
+                                    Modifier.focusProperties { right = settingsFocus }
+                                } else {
+                                    Modifier
+                                }
+                            ),
                         downFocusRequester = downFocusRequester,
                         onClick = { onSelectTab(item.tab) }
                     )
@@ -327,6 +351,8 @@ fun TvTopNavBar(
                 CircularSettingsButton(
                     selected = selectedTab == TopNavTab.SETTINGS,
                     testTag = "top_nav_settings",
+                    focusRequester = settingsFocus,
+                    leftFocusRequester = if (!showModePills) pillRowFocus else null,
                     downFocusRequester = downFocusRequester,
                     onClick = { onSelectTab(TopNavTab.SETTINGS) }
                 )
@@ -524,32 +550,53 @@ private fun UtilityGlassPill(
 private fun CircularSettingsButton(
     selected: Boolean,
     testTag: String,
+    focusRequester: FocusRequester,
+    leftFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    var lastTriggerMs by remember { mutableLongStateOf(0L) }
+    val triggerSettings = {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastTriggerMs > 300L) {
+            lastTriggerMs = now
+            Log.d("NextGenTV", "Settings clicked")
+            onClick()
+        }
+    }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1.0f,
+        targetValue = if (focused) 1.12f else 1.0f,
         animationSpec = spring(stiffness = 500f),
         label = "ngSettingsScale"
     )
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .minimumInteractiveComponentSize()
             .size(48.dp)
+            .focusRequester(focusRequester)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .onFocusChanged { focused = it.isFocused }
-            .then(
-                if (downFocusRequester != null) {
-                    Modifier.focusProperties { down = downFocusRequester }
-                } else Modifier
-            )
+            .focusProperties {
+                if (leftFocusRequester != null) left = leftFocusRequester
+                if (downFocusRequester != null) down = downFocusRequester
+            }
+            .onPreviewKeyEvent { event ->
+                val isSelectKey = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter
+                if (isSelectKey && event.type == KeyEventType.KeyUp) {
+                    triggerSettings()
+                    true
+                } else {
+                    false
+                }
+            }
             .clip(CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = triggerSettings)
             .testTag(testTag)
     ) {
         Box(
