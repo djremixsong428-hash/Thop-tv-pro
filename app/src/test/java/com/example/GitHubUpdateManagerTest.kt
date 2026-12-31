@@ -55,22 +55,22 @@ class GitHubUpdateManagerTest {
         val manager = createManager()
         val payload = """
             {
-              "tag_name": "v1.2.0",
-              "name": "Thop TV v1.2.0 (Build 3)",
-              "html_url": "https://github.com/example-user/thop-tv/releases/tag/v1.2.0",
-              "body": "Smoother Fire TV Stick scrolling.\nversionCode: 3",
+              "tag_name": "v1.3.0",
+              "name": "Thop TV v1.3.0 (Build 4)",
+              "html_url": "https://github.com/example-user/thop-tv/releases/tag/v1.3.0",
+              "body": "Smoother Fire TV Stick scrolling.\nversionCode: 4",
               "published_at": "2026-12-23T08:00:00Z",
               "assets": [
                 {
-                  "name": "thop-tv-v1.2.0-release.apk",
+                  "name": "thop-tv-v1.3.0-release.apk",
                   "size": 15000000,
-                  "browser_download_url": "https://github.com/example-user/thop-tv/releases/download/v1.2.0/thop-tv-v1.2.0-release.apk",
+                  "browser_download_url": "https://github.com/example-user/thop-tv/releases/download/v1.3.0/thop-tv-v1.3.0-release.apk",
                   "digest": "sha256:aaaa"
                 },
                 {
                   "name": "thop-tv-release.apk",
                   "size": 19293798,
-                  "browser_download_url": "https://github.com/example-user/thop-tv/releases/download/v1.2.0/thop-tv-release.apk",
+                  "browser_download_url": "https://github.com/example-user/thop-tv/releases/download/v1.3.0/thop-tv-release.apk",
                   "digest": "sha256:deadbeef"
                 }
               ]
@@ -79,11 +79,11 @@ class GitHubUpdateManagerTest {
 
         val parsed = manager.parseUpdateJson(payload)
         assertNotNull(parsed)
-        assertEquals(3, parsed!!.versionCode)
-        assertEquals("1.2.0", parsed.versionName)
-        assertEquals("v1.2.0", parsed.tagName)
+        assertEquals(4, parsed!!.versionCode)
+        assertEquals("1.3.0", parsed.versionName)
+        assertEquals("v1.3.0", parsed.tagName)
         assertEquals("example-user/thop-tv", parsed.repoFullName)
-        assertEquals("https://github.com/example-user/thop-tv/releases/tag/v1.2.0", parsed.htmlUrl)
+        assertEquals("https://github.com/example-user/thop-tv/releases/tag/v1.3.0", parsed.htmlUrl)
         assertEquals(19293798L, parsed.fileSizeBytes)
         assertEquals("18.4 MB", parsed.formattedFileSize)
         assertEquals("2026-12-23", parsed.publishedAt)

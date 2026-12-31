@@ -2,36 +2,44 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// NextGen Midnight Obsidian & Electric Blue OLED palette inspired by modern 16:9 Android TV launchers
-val TvObsidian = Color(0xFF060A13)
-val TvSurface = Color(0xFF0D1422)
-val TvSurfaceElevated = Color(0xFF151F33)
-val TvSurfaceGlass = Color(0xA60F172A)
-val TvGlassBarBg = Color(0x990E1626)
-val TvGlassTabSelected = Color(0xFF2563EB)
-val TvGlassChipBg = Color(0xB8182235)
-val TvGlassBorder = Color(0x2EFFFFFF)
-val TvCardBorder = Color(0x24FFFFFF)
-val TvCardBorderHighlight = Color(0x4D93C5FD)
-val TvFocusRing = Color(0xFF38BDF8)
+// My OTT cinematic dark purple & obsidian black 50-inch Smart TV palette
+val TvObsidian = Color(0xFF0A0612)
+val TvObsidianDeep = Color(0xFF06030B)
+val TvPurpleBackdropGlow = Color(0xFF28124D)
+val TvSurface = Color(0xFF130B22)
+val TvSurfaceElevated = Color(0xFF1F1238)
+val TvSurfaceGlass = Color(0xB8140C24)
+val TvGlassBarBg = Color(0xCC0D0717)
+val TvGlassTabSelected = Color(0xFF7C3AED)
+val TvGlassChipBg = Color(0xB81D1133)
+val TvGlassBorder = Color(0x30FFFFFF)
+val TvCardBorder = Color(0x26FFFFFF)
+val TvCardBorderHighlight = Color(0x99A78BFA)
+val TvFocusRing = Color(0xFFFFFFFF)
 
-// Electric blue hero & active navigation accents
-val TvAccentBlue = Color(0xFF2563EB)
-val TvAccentBlueBright = Color(0xFF3B82F6)
-val TvAccentCyan = Color(0xFF38BDF8)
+// Signature royal purple accents (active pill, sidebar square, Watch Now CTA, progress bar)
+val TvPurplePrimary = Color(0xFF7C3AED)
+val TvPurpleBright = Color(0xFF9333EA)
+val TvPurpleSoft = Color(0xFFA78BFA)
+val TvGoldTitle = Color(0xFFEEC872)
 
-// Retained semantic tokens for Live badges, destructive actions, and existing screens
-val TvCrimson = Color(0xFFE52038)
-val TvBadgeRed = Color(0xFFE11D2E)
-val TvBrandOrange = Color(0xFFFF6A2B)
-val TvCrimsonGlow = Color(0xFF3B82F6)
-val TvCrimsonDark = Color(0xFF172554)
+// Semantic aliases so all existing screens adopt the dark purple My OTT theme seamlessly
+val TvAccentBlue = Color(0xFF7C3AED)
+val TvAccentBlueBright = Color(0xFF9333EA)
+val TvAccentCyan = Color(0xFFA78BFA)
+
+// Retained semantic tokens for Live/Serial badges, destructive actions, and status indicators
+val TvCrimson = Color(0xFFE11D48)
+val TvBadgeRed = Color(0xFFE11D48)
+val TvBrandOrange = Color(0xFFEEC872)
+val TvCrimsonGlow = Color(0xFF9333EA)
+val TvCrimsonDark = Color(0xFF2E1065)
 val TvLiveGreen = Color(0xFF22E57A)
-val TvAmber = Color(0xFFFFB020)
+val TvAmber = Color(0xFFF5B841)
 
 val TvTextPrimary = Color(0xFFFFFFFF)
-val TvTextSecondary = Color(0xFFD6DEEC)
-val TvTextMuted = Color(0xFF8FA0BA)
-val TvNavPillActiveBg = Color(0xFF2563EB)
+val TvTextSecondary = Color(0xFFE2DAF0)
+val TvTextMuted = Color(0xFF9A8EB3)
+val TvNavPillActiveBg = Color(0xFF7C3AED)
 val TvNavPillActiveText = Color(0xFFFFFFFF)
-val TvScrimDeep = Color(0xFF04070D)
+val TvScrimDeep = Color(0xFF06030B)

@@ -1464,7 +1464,17 @@ class MainViewModel(
                 seriesDetailsState = DetailUiState.Idle
             )
         }
-        // Live TV, Movies, and TV Serials sections have been removed; do not auto-load them.
+        ensureSectionLoadedForTab(tab)
+        if ((tab == TopNavTab.ZDK_SERIALS || tab == TopNavTab.SHOWS) &&
+            _zdkUiState.value.loadState is ZdkCatalogLoadState.Idle
+        ) {
+            loadZdkSerials(forceRefresh = false)
+        }
+        if (tab == TopNavTab.MOVIES &&
+            _authorizedMoviesUiState.value.loadState is AuthorizedMoviesFeedState.NotConfigured
+        ) {
+            loadAuthorizedMovies(forceRefresh = false)
+        }
     }
 
     private fun ensureSectionLoadedForTab(tab: TopNavTab) {

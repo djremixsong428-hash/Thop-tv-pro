@@ -8,13 +8,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
 private val TvDarkColorScheme = darkColorScheme(
-    primary = TvAccentBlue,
+    primary = TvPurplePrimary,
     onPrimary = TvTextPrimary,
     primaryContainer = TvCrimsonDark,
     onPrimaryContainer = TvTextPrimary,
     secondary = TvNavPillActiveBg,
     onSecondary = TvNavPillActiveText,
-    tertiary = TvAccentCyan,
+    tertiary = TvPurpleSoft,
     background = TvObsidian,
     onBackground = TvTextPrimary,
     surface = TvSurface,
@@ -29,8 +29,8 @@ private val TvDarkColorScheme = darkColorScheme(
 private val TvShapes = Shapes(
     small = RoundedCornerShape(8.dp),
     medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 @Composable
