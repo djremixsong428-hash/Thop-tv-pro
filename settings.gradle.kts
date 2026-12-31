@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Thop TV"
+rootProject.name = "NextGen TV"
 
 include(":app")

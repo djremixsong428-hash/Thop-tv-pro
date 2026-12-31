@@ -182,6 +182,67 @@ fun SettingsScreen(
             }
         }
 
+        // Xtream Codes Account Card
+        Surface(
+            color = TvSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, if (account != null) TvLiveGreen.copy(alpha = 0.45f) else TvCardBorder),
+            modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Xtream Codes Account",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TvTextPrimary
+                )
+                if (account != null) {
+                    SettingsInfoRow("Provider", providerLabel, valueColor = TvLiveGreen)
+                    SettingsInfoRow("Server", account.serverUrl)
+                    SettingsInfoRow("Username", account.username)
+                    SettingsInfoRow("Status", account.status.ifBlank { "Active" }, valueColor = TvLiveGreen)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TvActionButton(
+                            label = "Switch Account",
+                            icon = null,
+                            onClick = onConnectAccount,
+                            testTag = "settings_xtream_switch"
+                        )
+                        TvActionButton(
+                            label = "Refresh Catalog",
+                            icon = Icons.Filled.Refresh,
+                            onClick = onRefreshCatalog,
+                            testTag = "settings_xtream_refresh"
+                        )
+                        TvActionButton(
+                            label = "Logout",
+                            icon = null,
+                            onClick = onLogout,
+                            testTag = "settings_xtream_logout"
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Sign in with your Xtream Codes server URL, username, and password to load Live TV, Movies, and Series.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TvTextMuted
+                    )
+                    TvActionButton(
+                        label = "Connect Xtream Codes",
+                        icon = null,
+                        isPrimary = true,
+                        onClick = onConnectAccount,
+                        testTag = "settings_connect_xtream"
+                    )
+                }
+            }
+        }
+
         // Playback Preferences Card
         Surface(
             color = TvSurface,

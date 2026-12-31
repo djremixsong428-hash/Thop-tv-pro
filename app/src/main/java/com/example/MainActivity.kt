@@ -83,11 +83,18 @@ import com.example.ui.screens.LiveTvScreen
 import com.example.ui.screens.MovieDetailsOverlay
 import com.example.ui.screens.MoviesScreen
 import com.example.ui.screens.MyOttHomeScreen
+import com.example.data.FastPortalRepository
+import com.example.ui.NextGenTvScreen
+import com.example.ui.NextGenViewModel
+import com.example.ui.PlayerScreen
+import com.example.ui.screens.NextGenHomeScreen
+import com.example.ui.screens.NextGenTvHomeScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SeriesDetailsOverlay
 import com.example.ui.screens.SeriesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StalkerVodScreen
+import com.example.ui.screens.XtreamLoginOverlay
 import com.example.ui.screens.AuthorizedMovieDetailOverlay
 import com.example.ui.screens.TvSerialsScreen
 import com.example.ui.theme.MyAndroidTvTheme
@@ -174,6 +181,10 @@ private fun MyAndroidTvApp(
     val zdkUiState by viewModel.zdkUiState.collectAsStateWithLifecycle()
     val authorizedMoviesUiState by viewModel.authorizedMoviesUiState.collectAsStateWithLifecycle()
     val stalkerVodUiState by viewModel.stalkerVodUiState.collectAsStateWithLifecycle()
+    val appCtx = LocalContext.current.applicationContext
+    val fastPortalRepo = remember(appCtx) { FastPortalRepository(appCtx) }
+    val tvVm: NextGenViewModel = viewModel(factory = NextGenViewModel.Factory(fastPortalRepo))
+    val tvState by tvVm.uiState.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var isAppInForeground by remember { mutableStateOf(true) }
@@ -217,6 +228,7 @@ private fun MyAndroidTvApp(
     BackHandler(
         enabled = !uiState.showConnectOverlay &&
             uiState.activePlayback == null &&
+            tvState.activePlayerChannel == null &&
             uiState.selectedMovie == null &&
             uiState.selectedSeries == null &&
             zdkUiState.selectedSerial == null &&
@@ -228,19 +240,17 @@ private fun MyAndroidTvApp(
 
     val topNavFocusRequester = remember { FocusRequester() }
     val contentFocusRequester = remember { FocusRequester() }
+    var activeSourceLabel by remember { mutableStateOf("DISH TV") }
+    val hostContext = LocalContext.current
 
     Box(modifier = Modifier.fillMaxSize().background(TvObsidian)) {
         if (authState is AuthUiState.Checking) {
-            CenteredLoadingState(message = "Starting My OTT…")
+            CenteredLoadingState(message = "Starting NextGen TV…")
         } else {
             val catalogState = uiState.catalogState
 
-            // Main content area framed beside the exact left vertical sidebar
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = TvSidebarWidth)
-            ) {
+            // Full-bleed edge-to-edge 16:9 NextGen TV content container
+            Box(modifier = Modifier.fillMaxSize()) {
             when {
                 uiState.selectedTab == TopNavTab.SETTINGS -> {
                     val settingsHostContext = LocalContext.current
@@ -374,32 +384,37 @@ private fun MyAndroidTvApp(
                         com.example.data.local.BuiltInChannels.mergeWith(uiState.m3uChannels)
                     }
                     when (uiState.selectedTab) {
-                        TopNavTab.FOR_YOU -> MyOttHomeScreen(
-                            movies = emptyList(),
-                            series = emptyList(),
-                            liveChannels = guestChannels,
-                            heroItems = emptyList(),
-                            continueWatching = continueWatching,
-                            recentHistory = recentHistory,
-                            authorizedMovies = loadedAuthMovies,
-                            importedSerials = zdkUiState.importedSerials,
-                            stalkerVodItems = stalkerVodUiState.items,
-                            isScreenActive = isAppInForeground && uiState.activePlayback == null,
-                            onSelectTab = viewModel::selectTab,
-                            onPlayHero = viewModel::playHeroDirectly,
-                            onOpenHeroInfo = viewModel::openHeroItem,
-                            onOpenMovie = viewModel::openMovieDetails,
-                            onOpenSeries = viewModel::openSeriesDetails,
-                            onPlayLive = viewModel::playLiveChannel,
-                            onOpenLibraryItem = viewModel::openLibraryItem,
-                            onOpenAuthorizedMovie = viewModel::openAuthorizedMovie,
-                            onOpenImportedSerial = { serial ->
-                                viewModel.selectTab(TopNavTab.ZDK_SERIALS)
-                                viewModel.openZdkSerial(serial)
+                        TopNavTab.FOR_YOU -> NextGenTvScreen(
+                            uiState = tvState,
+                            onSelectCategory = { cat ->
+                                tvVm.selectCategory(cat)
+                                when (cat) {
+                                    "DISH TV" -> viewModel.selectTab(TopNavTab.DIGITAL_TV)
+                                    "Music" -> viewModel.selectTab(TopNavTab.MUSIC)
+                                    "Movies" -> viewModel.selectTab(TopNavTab.MOVIES)
+                                    "Serials" -> viewModel.selectTab(TopNavTab.SHOWS)
+                                    "Anime" -> viewModel.selectTab(TopNavTab.ANIME)
+                                    "Favourites" -> viewModel.selectTab(TopNavTab.FAVORITES)
+                                    else -> viewModel.selectTab(TopNavTab.FOR_YOU)
+                                }
                             },
-                            onPlayStalkerVod = viewModel::playStalkerVodItem,
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester
+                            onOpenSearch = { viewModel.selectTab(TopNavTab.SEARCH) },
+                            onOpenSettings = { viewModel.selectTab(TopNavTab.SETTINGS) },
+                            onSelectSource = { label ->
+                                activeSourceLabel = label
+                                tvVm.setActiveSourceLabel(label)
+                                when (label) {
+                                    "Xtream Codes" -> viewModel.openConnectOverlay()
+                                    "Portal VOD" -> viewModel.selectTab(TopNavTab.STALKER_VOD)
+                                    "Movies" -> viewModel.selectTab(TopNavTab.MOVIES)
+                                    "Serials" -> viewModel.selectTab(TopNavTab.SHOWS)
+                                    else -> Unit
+                                }
+                            },
+                            onChannelFocused = tvVm::onChannelFocused,
+                            onPlayChannel = tvVm::resolveStreamUrl,
+                            onToggleFavorite = tvVm::toggleFavorite,
+                            onRetry = { tvVm.refreshPortalSilently(forceHandshake = true) }
                         )
                         TopNavTab.DIGITAL_TV -> LiveTvScreen(
                             categories = uiState.m3uCategories,
@@ -488,12 +503,58 @@ private fun MyAndroidTvApp(
                                 topNavFocusRequester = topNavFocusRequester
                             )
                         }
+                        TopNavTab.MUSIC -> {
+                            val musicChannels = remember(guestChannels) {
+                                guestChannels.filter {
+                                    it.name.contains("music", ignoreCase = true) ||
+                                        it.categoryName.contains("music", ignoreCase = true) ||
+                                        it.name.contains("mtv", ignoreCase = true) ||
+                                        it.name.contains("9xm", ignoreCase = true)
+                                }
+                            }
+                            if (musicChannels.isNotEmpty()) {
+                                CuratedSectionScreen(
+                                    title = "Music",
+                                    subtitle = "Live music channels and hits.",
+                                    icon = Icons.Filled.MusicNote,
+                                    liveChannels = musicChannels,
+                                    movies = emptyList(),
+                                    series = emptyList(),
+                                    onPlayLive = viewModel::playLiveChannel,
+                                    onOpenMovie = viewModel::openMovieDetails,
+                                    onOpenSeries = viewModel::openSeriesDetails
+                                )
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize().padding(top = 100.dp)) {
+                                    EmptyStatePanel(
+                                        icon = Icons.Filled.MusicNote,
+                                        title = "Music Channels",
+                                        subtitle = "Connect your DISH TV playlist or Portal VOD to browse live music channels.",
+                                        actionLabel = "Open Portal VOD",
+                                        onAction = { viewModel.selectTab(TopNavTab.STALKER_VOD) },
+                                        actionFocusRequester = contentFocusRequester,
+                                        upFocusRequester = topNavFocusRequester
+                                    )
+                                }
+                            }
+                        }
+                        TopNavTab.ANIME -> Box(modifier = Modifier.fillMaxSize().padding(top = 100.dp)) {
+                            EmptyStatePanel(
+                                icon = Icons.Filled.LiveTv,
+                                title = "Anime",
+                                subtitle = "Connect your Portal VOD endpoint or provider catalog to browse anime titles.",
+                                actionLabel = "Open Portal VOD",
+                                onAction = { viewModel.selectTab(TopNavTab.STALKER_VOD) },
+                                actionFocusRequester = contentFocusRequester,
+                                upFocusRequester = topNavFocusRequester
+                            )
+                        }
                         else -> Box(modifier = Modifier.fillMaxSize().padding(top = 100.dp)) {
                             EmptyStatePanel(
                                 icon = Icons.Filled.LiveTv,
                                 title = uiState.selectedTab.route.replace('_', ' ')
                                     .replaceFirstChar { it.uppercase() },
-                                subtitle = "Open Portal VOD, Live TV, Movies, or TV Serials to start streaming on My OTT.",
+                                subtitle = "Open Portal VOD, DISH TV, Movies, or Serials to start streaming on NextGen TV.",
                                 actionLabel = "Open Portal VOD",
                                 onAction = { viewModel.selectTab(TopNavTab.STALKER_VOD) },
                                 actionFocusRequester = contentFocusRequester,
@@ -537,36 +598,37 @@ private fun MyAndroidTvApp(
                         ?.movies
                         .orEmpty()
                     when (uiState.selectedTab) {
-                        TopNavTab.FOR_YOU -> MyOttHomeScreen(
-                            movies = snapshot.movies,
-                            series = snapshot.series,
-                            liveChannels = snapshot.liveChannels,
-                            heroItems = uiState.heroItems,
-                            continueWatching = continueWatching,
-                            recentHistory = recentHistory,
-                            authorizedMovies = loadedAuthMovies,
-                            importedSerials = zdkUiState.importedSerials,
-                            stalkerVodItems = stalkerVodUiState.items,
-                            isScreenActive = isAppInForeground &&
-                                uiState.activePlayback == null &&
-                                uiState.selectedMovie == null &&
-                                uiState.selectedSeries == null &&
-                                !uiState.showUpdateDialog,
-                            onSelectTab = viewModel::selectTab,
-                            onPlayHero = viewModel::playHeroDirectly,
-                            onOpenHeroInfo = viewModel::openHeroItem,
-                            onOpenMovie = viewModel::openMovieDetails,
-                            onOpenSeries = viewModel::openSeriesDetails,
-                            onPlayLive = viewModel::playLiveChannel,
-                            onOpenLibraryItem = viewModel::openLibraryItem,
-                            onOpenAuthorizedMovie = viewModel::openAuthorizedMovie,
-                            onOpenImportedSerial = { serial ->
-                                viewModel.selectTab(TopNavTab.ZDK_SERIALS)
-                                viewModel.openZdkSerial(serial)
+                        TopNavTab.FOR_YOU -> NextGenTvScreen(
+                            uiState = tvState,
+                            onSelectCategory = { cat ->
+                                tvVm.selectCategory(cat)
+                                when (cat) {
+                                    "DISH TV" -> viewModel.selectTab(TopNavTab.DIGITAL_TV)
+                                    "Music" -> viewModel.selectTab(TopNavTab.MUSIC)
+                                    "Movies" -> viewModel.selectTab(TopNavTab.MOVIES)
+                                    "Serials" -> viewModel.selectTab(TopNavTab.SHOWS)
+                                    "Anime" -> viewModel.selectTab(TopNavTab.ANIME)
+                                    "Favourites" -> viewModel.selectTab(TopNavTab.FAVORITES)
+                                    else -> viewModel.selectTab(TopNavTab.FOR_YOU)
+                                }
                             },
-                            onPlayStalkerVod = viewModel::playStalkerVodItem,
-                            firstContentFocusRequester = contentFocusRequester,
-                            topNavFocusRequester = topNavFocusRequester
+                            onOpenSearch = { viewModel.selectTab(TopNavTab.SEARCH) },
+                            onOpenSettings = { viewModel.selectTab(TopNavTab.SETTINGS) },
+                            onSelectSource = { label ->
+                                activeSourceLabel = label
+                                tvVm.setActiveSourceLabel(label)
+                                when (label) {
+                                    "Xtream Codes" -> viewModel.openConnectOverlay()
+                                    "Portal VOD" -> viewModel.selectTab(TopNavTab.STALKER_VOD)
+                                    "Movies" -> viewModel.selectTab(TopNavTab.MOVIES)
+                                    "Serials" -> viewModel.selectTab(TopNavTab.SHOWS)
+                                    else -> Unit
+                                }
+                            },
+                            onChannelFocused = tvVm::onChannelFocused,
+                            onPlayChannel = tvVm::resolveStreamUrl,
+                            onToggleFavorite = tvVm::toggleFavorite,
+                            onRetry = { tvVm.refreshPortalSilently(forceHandshake = true) }
                         )
                         TopNavTab.DIGITAL_TV -> LiveTvScreen(
                             categories = snapshot.liveCategories,
@@ -682,27 +744,89 @@ private fun MyAndroidTvApp(
                             firstContentFocusRequester = contentFocusRequester,
                             topNavFocusRequester = topNavFocusRequester
                         )
+                        TopNavTab.MUSIC -> {
+                            val musicData by produceState(
+                                initialValue = Triple(
+                                    emptyList<com.example.data.model.LiveChannel>(),
+                                    emptyList<com.example.data.model.MovieItem>(),
+                                    emptyList<com.example.data.model.SeriesItem>()
+                                ),
+                                key1 = snapshot
+                            ) {
+                                value = withContext(Dispatchers.Default) {
+                                    viewModel.filterByKeywords(
+                                        snapshot, listOf("music", "mtv", "concert", "song", "audio", "vh1", "hits", "9xm")
+                                    )
+                                }
+                            }
+                            val (live, movies, series) = musicData
+                            CuratedSectionScreen(
+                                title = "Music",
+                                subtitle = "Live music channels, concerts, and soundtrack favorites.",
+                                icon = Icons.Filled.MusicNote,
+                                liveChannels = live,
+                                movies = movies,
+                                series = series,
+                                onPlayLive = viewModel::playLiveChannel,
+                                onOpenMovie = viewModel::openMovieDetails,
+                                onOpenSeries = viewModel::openSeriesDetails
+                            )
+                        }
+                        TopNavTab.ANIME -> {
+                            val animeData by produceState(
+                                initialValue = Triple(
+                                    emptyList<com.example.data.model.LiveChannel>(),
+                                    emptyList<com.example.data.model.MovieItem>(),
+                                    emptyList<com.example.data.model.SeriesItem>()
+                                ),
+                                key1 = snapshot
+                            ) {
+                                value = withContext(Dispatchers.Default) {
+                                    viewModel.filterByKeywords(
+                                        snapshot, listOf("anime", "anim", "naruto", "dragon ball", "cartoon", "manga")
+                                    )
+                                }
+                            }
+                            val (live, movies, series) = animeData
+                            CuratedSectionScreen(
+                                title = "Anime",
+                                subtitle = "Anime channels, movies, and series.",
+                                icon = Icons.Filled.LiveTv,
+                                liveChannels = live,
+                                movies = movies,
+                                series = series,
+                                onPlayLive = viewModel::playLiveChannel,
+                                onOpenMovie = viewModel::openMovieDetails,
+                                onOpenSeries = viewModel::openSeriesDetails
+                            )
+                        }
                         TopNavTab.FAVORITES, TopNavTab.SETTINGS, TopNavTab.ZDK_SERIALS, TopNavTab.STALKER_VOD -> Unit
                         else -> Unit
                     }
                 }
             }
-            } // end right content pane next to left sidebar
+            } // end full-bleed content container
 
-            // Exact left vertical navigation sidebar with icons
-            TvLeftSidebar(
-                selectedTab = uiState.selectedTab,
-                onSelectTab = viewModel::selectTab,
-                rightFocusRequester = contentFocusRequester
-            )
-
-            // Exact top navigation bar with My OTT logo, Home, Live TV, Movies, TV Serial, Search, Settings, Clock
-            TvTopNavBar(
-                selectedTab = uiState.selectedTab,
-                onSelectTab = viewModel::selectTab,
-                activeTabFocusRequester = topNavFocusRequester,
-                downFocusRequester = contentFocusRequester
-            )
+            // Hide shared top bar on Home since NextGenTvHomeScreen renders its built-in Compose for TV bar
+            val showSharedTopBar = !(uiState.selectedTab == TopNavTab.FOR_YOU &&
+                (!isAuthenticated || catalogState is CatalogUiState.Ready))
+            if (showSharedTopBar) {
+                TvTopNavBar(
+                    selectedTab = uiState.selectedTab,
+                    onSelectTab = viewModel::selectTab,
+                    activeSourceLabel = activeSourceLabel,
+                    onSelectSource = { label, tab ->
+                        activeSourceLabel = label
+                        viewModel.selectTab(tab)
+                    },
+                    onClassicTvClick = {
+                        activeSourceLabel = "DISH TV"
+                        viewModel.selectTab(TopNavTab.DIGITAL_TV)
+                    },
+                    activeTabFocusRequester = topNavFocusRequester,
+                    downFocusRequester = contentFocusRequester
+                )
+            }
 
             // Top-end status badges: persistent Update Available pill & background catalog sync indicator
             val updateBadgeInfo = when (val s = uiState.updateState) {
@@ -719,7 +843,10 @@ private fun MyAndroidTvApp(
                     .padding(top = 72.dp, end = 36.dp)
             ) {
                 AnimatedVisibility(
-                    visible = updateBadgeInfo != null && !uiState.showUpdateDialog && uiState.activePlayback == null,
+                    visible = updateBadgeInfo != null &&
+                        !uiState.showUpdateDialog &&
+                        uiState.activePlayback == null &&
+                        tvState.activePlayerChannel == null,
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
@@ -860,6 +987,21 @@ private fun MyAndroidTvApp(
                 )
             }
 
+            // Full-screen Media3 PlayerScreen for Stalker Portal live channels (outside any LazyRow)
+            val activeTvChannel = tvState.activePlayerChannel
+            if (activeTvChannel != null && uiState.activePlayback == null) {
+                PlayerScreen(
+                    channel = activeTvChannel,
+                    streamUrl = tvState.activeStreamUrl,
+                    isResolvingStream = tvState.isResolvingStream,
+                    errorMessage = tvState.playerError,
+                    headers = tvVm.playerHeaders(),
+                    onChannelStep = tvVm::switchChannelByOffset,
+                    onRetry = tvVm::retryActiveStream,
+                    onClose = tvVm::closePlayer
+                )
+            }
+
             // Full-screen ExoPlayer Overlay
             val activePlayback = uiState.activePlayback
             if (activePlayback != null) {
@@ -879,6 +1021,26 @@ private fun MyAndroidTvApp(
                     channelList = uiState.activeChannelQueue,
                     onSelectChannel = viewModel::selectLiveChannelFromPlayer,
                     preferredPlayer = com.example.ui.player.ExternalPlayerApp.fromId(preferredPlayerId)
+                )
+            }
+
+            // Xtream Codes Login Overlay (credentials entered securely by user, stored encrypted on-device)
+            if (uiState.showConnectOverlay) {
+                XtreamLoginOverlay(
+                    authState = uiState.authState,
+                    initialServerUrl = uiState.savedServerUrlHint,
+                    initialUsername = uiState.savedUsernameHint,
+                    onConnect = { serverUrl, username, password ->
+                        viewModel.connect(
+                            serverUrl = serverUrl,
+                            username = username,
+                            password = password,
+                            openFromOverlay = true,
+                            providerLabel = "Xtream Codes",
+                            autoLoginOnStartup = true
+                        )
+                    },
+                    onDismiss = viewModel::closeConnectOverlay
                 )
             }
 

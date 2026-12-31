@@ -244,7 +244,7 @@ class MyAndroidTvApplication : Application(), ImageLoaderFactory {
             .okHttpClient(container.imageOkHttpClient)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(DevicePerformanceProfile.imageMemoryCachePercent)
+                    .maxSizePercent(0.15)
                     .build()
             }
             .diskCache {
@@ -256,7 +256,7 @@ class MyAndroidTvApplication : Application(), ImageLoaderFactory {
             .respectCacheHeaders(false)
             .bitmapFactoryMaxParallelism(DevicePerformanceProfile.bitmapDecodeParallelism)
             .allowHardware(true)
-            .allowRgb565(DevicePerformanceProfile.isLowRamDevice)
+            .allowRgb565(true)
             .crossfade(false)
             .build()
     }

@@ -34,6 +34,7 @@ enum class TopNavTab(val route: String) {
     KIDS("kids"),
     MUSIC("music"),
     SPORTS("sports"),
+    ANIME("anime"),
     SEARCH("search"),
     FAVORITES("favorites"),
     STALKER_VOD("stalker_vod"),
