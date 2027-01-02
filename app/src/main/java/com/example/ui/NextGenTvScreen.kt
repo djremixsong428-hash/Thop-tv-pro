@@ -44,6 +44,8 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -440,11 +442,11 @@ private fun NextGenGlassTopBar(
             LazyRow(
                 modifier = Modifier
                     .focusRequester(pillRowFocus)
-                    .clip(CircleShape)
-                    .background(Color(0x661E2430))
-                    .border(1.dp, glassBorder, CircleShape),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0x661C2026))
+                    .border(1.dp, glassBorder, RoundedCornerShape(50)),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 item(key = "search_icon") {
@@ -464,9 +466,37 @@ private fun NextGenGlassTopBar(
                 ) { index, category ->
                     val isSelected = category == selectedCategory
                     val isLastItem = index == TopCategoryTabs.lastIndex
-                    Surface(
-                        onClick = { onSelectCategory(category) },
+                    var isFocused by remember { mutableStateOf(false) }
+                    var lastClickMs by remember { mutableLongStateOf(-1L) }
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val triggerSelect = {
+                        val now = SystemClock.uptimeMillis()
+                        if (lastClickMs < 0L || now - lastClickMs > 300L) {
+                            lastClickMs = now
+                            Log.d("NextGenTV", "Tab clicked: $category")
+                            onSelectCategory(category)
+                        }
+                    }
+
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                when {
+                                    isFocused -> Color.White
+                                    isSelected -> Color(0xFF4A515A)
+                                    else -> Color.Transparent
+                                }
+                            )
+                            .border(
+                                width = if (isFocused) 2.dp else 0.dp,
+                                color = if (isFocused) Color(0xFF60A5FA) else Color.Transparent,
+                                shape = RoundedCornerShape(50)
+                            )
+                            .onFocusChanged { isFocused = it.isFocused }
                             .focusProperties {
                                 if (isLastItem) {
                                     right = if (showRightModePills) {
@@ -476,27 +506,35 @@ private fun NextGenGlassTopBar(
                                     }
                                 }
                             }
-                            .testTag("top_nav_${category.lowercase().replace(' ', '_')}"),
-                        shape = ClickableSurfaceDefaults.shape(CircleShape),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = if (isSelected) Color(0x4DFFFFFF) else Color.Transparent,
-                            focusedContainerColor = Color.White,
-                            contentColor = if (isSelected) Color.White else Color(0xFFE2E8F0),
-                            focusedContentColor = Color.Black
-                        ),
-                        border = ClickableSurfaceDefaults.border(
-                            focusedBorder = Border(
-                                border = BorderStroke(2.dp, Color(0xFF60A5FA)),
-                                shape = CircleShape
+                            .onPreviewKeyEvent { event ->
+                                val isSelectKey = event.key == Key.DirectionCenter ||
+                                    event.key == Key.Enter ||
+                                    event.key == Key.NumPadEnter
+                                if (isSelectKey && event.type == KeyEventType.KeyUp) {
+                                    triggerSelect()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = ripple(bounded = true),
+                                role = Role.Tab,
+                                onClick = triggerSelect
                             )
-                        ),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .testTag("top_nav_${category.lowercase().replace(' ', '_')}")
                     ) {
                         Text(
                             text = category,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            color = when {
+                                isFocused -> Color.Black
+                                isSelected -> Color.White
+                                else -> Color(0xFFD0D5DD)
+                            },
                             fontSize = 13.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1
                         )
                     }
@@ -631,10 +669,10 @@ private fun SettingsActionButton(
     onOpenSettings: () -> Unit
 ) {
     val settingsInteraction = remember { MutableInteractionSource() }
-    var lastTriggerMs by remember { mutableLongStateOf(0L) }
+    var lastTriggerMs by remember { mutableLongStateOf(-1L) }
     val triggerSettings = {
         val now = SystemClock.uptimeMillis()
-        if (now - lastTriggerMs > 300L) {
+        if (lastTriggerMs < 0L || now - lastTriggerMs > 300L) {
             lastTriggerMs = now
             Log.d("NextGenTV", "Settings clicked")
             onOpenSettings()

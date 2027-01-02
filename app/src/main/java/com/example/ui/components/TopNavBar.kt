@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -121,7 +123,7 @@ private val TopNavOverlayBrush = Brush.verticalGradient(
 )
 
 private val GlassCapsuleShape = RoundedCornerShape(50)
-private val GlassCapsuleBg = Color(0x8A0B1220)
+private val GlassCapsuleBg = Color(0x661C2026)
 private val GlassCapsuleBorder = Color.White.copy(alpha = 0.22f)
 
 /**
@@ -157,6 +159,7 @@ fun TvTopNavBar(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
+            .zIndex(50f)
             .background(TopNavOverlayBrush)
             .statusBarsPadding()
             .windowInsetsPadding(
@@ -371,6 +374,16 @@ private fun NextGenNavPillTab(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    var lastClickMs by remember { mutableLongStateOf(-1L) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val triggerSelect = {
+        val now = SystemClock.uptimeMillis()
+        if (lastClickMs < 0L || now - lastClickMs > 300L) {
+            lastClickMs = now
+            Log.d("NextGenTV", "Tab clicked: $label")
+            onClick()
+        }
+    }
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1.0f,
         animationSpec = spring(stiffness = 500f),
@@ -378,8 +391,8 @@ private fun NextGenNavPillTab(
     )
     val bgColor by animateColorAsState(
         targetValue = when {
-            selected -> Color.White.copy(alpha = 0.94f)
-            focused -> TvCyanAccent.copy(alpha = 0.28f)
+            selected -> Color(0xFF4A515A)
+            focused -> Color.White.copy(alpha = 0.92f)
             else -> Color.Transparent
         },
         animationSpec = tween(130),
@@ -387,20 +400,19 @@ private fun NextGenNavPillTab(
     )
     val borderColor = when {
         focused -> TvCyanAccent
-        selected -> Color.White
         else -> Color.Transparent
     }
     val textColor = when {
-        selected -> TvObsidian
-        focused -> Color.White
-        else -> TvTextSecondary.copy(alpha = 0.92f)
+        selected -> Color.White
+        focused -> Color.Black
+        else -> Color(0xFFD0D5DD)
     }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .height(42.dp)
+            .height(40.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -408,7 +420,7 @@ private fun NextGenNavPillTab(
             .clip(GlassCapsuleShape)
             .background(bgColor)
             .border(
-                width = if (focused) 2.dp else 1.dp,
+                width = if (focused) 2.dp else 0.dp,
                 color = borderColor,
                 shape = GlassCapsuleShape
             )
@@ -418,15 +430,31 @@ private fun NextGenNavPillTab(
                     Modifier.focusProperties { down = downFocusRequester }
                 } else Modifier
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp)
+            .onPreviewKeyEvent { event ->
+                val isSelectKey = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter
+                if (isSelectKey && event.type == KeyEventType.KeyUp) {
+                    triggerSelect()
+                    true
+                } else {
+                    false
+                }
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true),
+                role = Role.Tab,
+                onClick = triggerSelect
+            )
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag(testTag)
     ) {
         Text(
             text = label,
             color = textColor,
             fontSize = 13.sp,
-            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1
         )
     }
@@ -556,10 +584,10 @@ private fun CircularSettingsButton(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    var lastTriggerMs by remember { mutableLongStateOf(0L) }
+    var lastTriggerMs by remember { mutableLongStateOf(-1L) }
     val triggerSettings = {
         val now = SystemClock.uptimeMillis()
-        if (now - lastTriggerMs > 300L) {
+        if (lastTriggerMs < 0L || now - lastTriggerMs > 300L) {
             lastTriggerMs = now
             Log.d("NextGenTV", "Settings clicked")
             onClick()

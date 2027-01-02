@@ -63,6 +63,18 @@ data class NextGenUiState(
         }
 }
 
+fun normalizeTopBarCategory(rawTitle: String): String =
+    when (rawTitle.trim().lowercase(java.util.Locale.ROOT)) {
+        "home" -> "Home"
+        "dish tv" -> "DISH TV"
+        "music" -> "Music"
+        "movies", "movie" -> "Movies"
+        "serials", "tv serial", "tv serials" -> "Serials"
+        "anime" -> "Anime"
+        "favourites", "favorites" -> "Favourites"
+        else -> rawTitle.trim()
+    }
+
 /**
  * ViewModel for NextGen TV backed by FastPortalRepository:
  * - Frame 1: paints cached genres, channels, favorites, and recently watched immediately.
@@ -208,7 +220,8 @@ class NextGenViewModel(
     }
 
     fun selectCategory(category: String) {
-        _uiState.update { it.copy(selectedCategory = category) }
+        val normalized = normalizeTopBarCategory(category)
+        _uiState.update { it.copy(selectedCategory = normalized) }
     }
 
     fun setActiveSourceLabel(label: String) {

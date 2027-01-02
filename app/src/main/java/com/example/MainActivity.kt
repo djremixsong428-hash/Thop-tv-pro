@@ -386,9 +386,11 @@ private fun MyAndroidTvApp(
                     when (uiState.selectedTab) {
                         TopNavTab.FOR_YOU -> NextGenTvScreen(
                             uiState = tvState,
-                            onSelectCategory = { cat ->
-                                tvVm.selectCategory(cat)
-                                when (cat) {
+                            onSelectCategory = { rawTitle ->
+                                val section = com.example.ui.normalizeTopBarCategory(rawTitle)
+                                tvVm.selectCategory(section)
+                                when (section) {
+                                    "Home" -> viewModel.selectTab(TopNavTab.FOR_YOU)
                                     "DISH TV" -> viewModel.selectTab(TopNavTab.DIGITAL_TV)
                                     "Music" -> viewModel.selectTab(TopNavTab.MUSIC)
                                     "Movies" -> viewModel.selectTab(TopNavTab.MOVIES)
@@ -401,9 +403,10 @@ private fun MyAndroidTvApp(
                             onOpenSearch = { viewModel.selectTab(TopNavTab.SEARCH) },
                             onOpenSettings = { viewModel.selectTab(TopNavTab.SETTINGS) },
                             onSelectSource = { label ->
+                                val normalized = com.example.ui.normalizeTopBarCategory(label)
                                 activeSourceLabel = label
                                 tvVm.setActiveSourceLabel(label)
-                                when (label) {
+                                when (normalized) {
                                     "Xtream Codes" -> viewModel.openConnectOverlay()
                                     "Portal VOD" -> viewModel.selectTab(TopNavTab.STALKER_VOD)
                                     "Movies" -> viewModel.selectTab(TopNavTab.MOVIES)
@@ -600,9 +603,11 @@ private fun MyAndroidTvApp(
                     when (uiState.selectedTab) {
                         TopNavTab.FOR_YOU -> NextGenTvScreen(
                             uiState = tvState,
-                            onSelectCategory = { cat ->
-                                tvVm.selectCategory(cat)
-                                when (cat) {
+                            onSelectCategory = { rawTitle ->
+                                val section = com.example.ui.normalizeTopBarCategory(rawTitle)
+                                tvVm.selectCategory(section)
+                                when (section) {
+                                    "Home" -> viewModel.selectTab(TopNavTab.FOR_YOU)
                                     "DISH TV" -> viewModel.selectTab(TopNavTab.DIGITAL_TV)
                                     "Music" -> viewModel.selectTab(TopNavTab.MUSIC)
                                     "Movies" -> viewModel.selectTab(TopNavTab.MOVIES)
@@ -615,9 +620,10 @@ private fun MyAndroidTvApp(
                             onOpenSearch = { viewModel.selectTab(TopNavTab.SEARCH) },
                             onOpenSettings = { viewModel.selectTab(TopNavTab.SETTINGS) },
                             onSelectSource = { label ->
+                                val normalized = com.example.ui.normalizeTopBarCategory(label)
                                 activeSourceLabel = label
                                 tvVm.setActiveSourceLabel(label)
-                                when (label) {
+                                when (normalized) {
                                     "Xtream Codes" -> viewModel.openConnectOverlay()
                                     "Portal VOD" -> viewModel.selectTab(TopNavTab.STALKER_VOD)
                                     "Movies" -> viewModel.selectTab(TopNavTab.MOVIES)
